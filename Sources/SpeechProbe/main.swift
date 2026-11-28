@@ -2,10 +2,10 @@
 //
 // SpeechProbe — command-line checks for PonteSpeech.
 //   SpeechProbe assets [--download]
-//   SpeechProbe voices --lang pt-BR|ru-RU
-//   SpeechProbe transcribe --lang pt-BR|ru-RU [--realtime] [--no-cuts] [--tail S] [--hold S] file
-//   SpeechProbe translate --from pt-BR --to ru-RU [--engine auto|apple|claude] "text"
-//   SpeechProbe synth --lang pt-BR [--voice id] --out file.wav "text"
+//   SpeechProbe voices --lang pt-BR|en-US|ru-RU
+//   SpeechProbe transcribe --lang pt-BR|en-US|ru-RU [--realtime] [--no-cuts] [--tail S] [--hold S] file
+//   SpeechProbe translate --from pt-BR|en-US|ru-RU --to ru-RU|pt-BR|en-US [--engine auto|apple|claude] "text"
+//   SpeechProbe synth --lang pt-BR|en-US|ru-RU [--voice id] --out file.wav "text"
 //   SpeechProbe pipeline --direction incoming|outgoing [--engine auto|apple|claude] [--tail 2] [--out file.wav] file
 //   SpeechProbe packs        (opens the system download prompt for the translation packs)
 // PONTE_SPEECH_DEBUG=1 prints recognizer results and cut decisions to stderr.
@@ -62,14 +62,14 @@ func secs(_ d: Duration) -> Double { Double(d.components.seconds) + Double(d.com
 let usage = """
 usage:
   SpeechProbe assets [--download]
-  SpeechProbe voices --lang pt-BR|ru-RU
-  SpeechProbe transcribe --lang pt-BR|ru-RU [--realtime] [--no-fast] [--no-cuts] [--tail S] [--hold S] file
-  SpeechProbe translate --from pt-BR --to ru-RU [--engine auto|apple|claude] "text"
-  SpeechProbe synth --lang pt-BR [--voice id] [--rate 0.5] --out file.wav "text"
+  SpeechProbe voices --lang pt-BR|en-US|ru-RU
+  SpeechProbe transcribe --lang pt-BR|en-US|ru-RU [--realtime] [--no-fast] [--no-cuts] [--tail S] [--hold S] file
+  SpeechProbe translate --from pt-BR|en-US|ru-RU --to ru-RU|pt-BR|en-US [--engine auto|apple|claude] "text"
+  SpeechProbe synth --lang pt-BR|en-US|ru-RU [--voice id] [--rate 0.5] --out file.wav "text"
   SpeechProbe pipeline --direction incoming|outgoing [--engine auto|apple|claude] [--tail 2] [--out file.wav]
                        [--no-fast] [--no-cuts] file
   SpeechProbe packs
-  SpeechProbe health --lang pt-BR|ru-RU [--cancel-at S] file
+  SpeechProbe health --lang pt-BR|en-US|ru-RU [--cancel-at S] file
 """
 
 // MARK: - Helpers
@@ -170,9 +170,12 @@ func cmdAssets(download: Bool) async {
         }
     }
     if !download { print("speech models: run with --download to install/check them") }
-    for d in Direction.allCases {
-        let status = await AppleTranslator.status(from: d.source, to: d.target)
-        print("translation \(d.source.rawValue) → \(d.target.rawValue): \(status)")
+    for callLang in [Lang.ptBR, .enUS] {
+        for d in Direction.allCases {
+            let from = d.source(callLang: callLang), to = d.target(callLang: callLang)
+            let status = await AppleTranslator.status(from: from, to: to)
+            print("translation \(from.rawValue) → \(to.rawValue): \(status)")
+        }
     }
     print("claude key (keychain ponte-anthropic-key): \(ClaudeTranslator() == nil ? "absent" : "present")")
 }
@@ -411,7 +414,7 @@ func cmdPipeline(_ direction: Direction, file: URL, engine: String?, tail: Doubl
     }
     if direction == .outgoing {
         if audio.isEmpty {
-            print("  no pt-BR audio written (no translation)")
+            print("  no \(target.rawValue) audio written (no translation)")
         } else {
             let url = out ?? file.deletingLastPathComponent()
                 .appendingPathComponent("out_" + file.deletingPathExtension().lastPathComponent + "_\(target.rawValue).wav")

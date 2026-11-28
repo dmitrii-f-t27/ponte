@@ -360,13 +360,14 @@ enum AppRulesLegacy {
     static let BTN_TEST_CALL: Int32 = 9
     static let BTN_TEST_HEADPHONES: Int32 = 10
     static let BTN_VOICE_TOGGLE: Int32 = 11
+    static let BTN_CALL_LANG: Int32 = 12
 
     static func buttonEnabled(button: Int32, runState: Int32, incomingLines: Int32, outgoingLines: Int32,
                               hasBlackHole: Bool, busy: Bool) -> Bool {
         let running = runState == RUN_RUNNING
         switch button {
         case BTN_START_STOP: return runState == RUN_IDLE || running
-        case BTN_SOURCE: return runState == RUN_IDLE
+        case BTN_SOURCE, BTN_CALL_LANG: return runState == RUN_IDLE
         case BTN_REPLAY_INCOMING: return running && incomingLines > 0
         case BTN_REPLAY_OUTGOING: return running && outgoingLines > 0
         case BTN_SAVE_TRANSCRIPT: return incomingLines + outgoingLines > 0
@@ -715,6 +716,22 @@ extension AppRulesLegacy {
     // TranslationLane, AppModel (Direction: 0 incoming, 1 outgoing)
     static let DIR_INCOMING: Int32 = 0
     static let DIR_OUTGOING: Int32 = 1
+    static let LANG_PT_BR: Int32 = 0
+    static let LANG_RU: Int32 = 1
+    static let LANG_EN_US: Int32 = 2
+    static let DEFAULT_CALL_LANG: Int32 = LANG_PT_BR
+
+    static func validCallLang(_ lang: Int32) -> Int32 {
+        lang == LANG_EN_US ? LANG_EN_US : LANG_PT_BR
+    }
+
+    static func dirSource(direction: Int32, callLang: Int32) -> Int32 {
+        direction == DIR_INCOMING ? validCallLang(callLang) : LANG_RU
+    }
+
+    static func dirTarget(direction: Int32, callLang: Int32) -> Int32 {
+        direction == DIR_INCOMING ? LANG_RU : validCallLang(callLang)
+    }
     /// AppModel.init: `?? .continuous`, `?? .rightOption`.
     static let DEFAULT_MODE: Int32 = MODE_CONTINUOUS
     static let DEFAULT_PTT_KEY: Int32 = PTT_RIGHT_OPTION

@@ -167,6 +167,7 @@ func millis(_ seconds: TimeInterval) -> Int64 { AppRules.millis(seconds) }
 @MainActor
 final class TranslationLane {
     let direction: Direction
+    let callLang: Lang
     var onEvent: (LaneEvent) -> Void = { _ in }
 
     /// Speak every translated phrase automatically.
@@ -248,6 +249,7 @@ final class TranslationLane {
     private var lastSpoken: (text: String, buffers: [AVAudioPCMBuffer])?
 
     init(direction: Direction,
+         callLang: Lang = .ptBR,
          source: AudioSource,
          makeTranscriber: @escaping () -> Transcriber,
          translator: Translator,
@@ -261,6 +263,7 @@ final class TranslationLane {
          stopSegmentWaitMs: Int64 = AppRules.STOP_SEGMENT_WAIT_MS,
          stopTranslateWaitMs: Int64 = AppRules.STOP_TRANSLATE_WAIT_MS) {
         self.direction = direction
+        self.callLang = callLang
         self.finishWaitMs = finishWaitMs
         self.stopSegmentWaitMs = stopSegmentWaitMs
         self.stopTranslateWaitMs = stopTranslateWaitMs
@@ -336,7 +339,7 @@ final class TranslationLane {
     private func prepareTranslator() async {
         lastPrepareAttempt = clock()
         do {
-            try await translator.prepare(from: direction.source, to: direction.target)
+            try await translator.prepare(from: direction.source(callLang: callLang), to: direction.target(callLang: callLang))
             translatorPrepared = true
             translatorError = nil
         } catch {
@@ -410,7 +413,9 @@ final class TranslationLane {
         let now = clock()
         return TextRules.phrases(text).compactMap { piece in
             guard finalTranslates(piece) else { return nil }
-            let line = ConversationLine(direction: direction, at: now, original: piece)
+            let line = ConversationLine(direction: direction, at: now, original: piece,
+                                        sourceLang: direction.source(callLang: callLang),
+                                        targetLang: direction.target(callLang: callLang))
             enqueue(line, end: now, recognitionMs: nil)
             return line.id
         }
@@ -588,8 +593,10 @@ final class TranslationLane {
                     return
                 }
             }
-            enqueue(ConversationLine(id: id, direction: direction, at: end, original: phrase), end: end,
-                    recognitionMs: timing.map { millis($0.recognitionLatency) })
+            enqueue(ConversationLine(id: id, direction: direction, at: end, original: phrase,
+                                     sourceLang: direction.source(callLang: callLang),
+                                     targetLang: direction.target(callLang: callLang)),
+                    end: end, recognitionMs: timing.map { millis($0.recognitionLatency) })
         }
     }
 
@@ -716,8 +723,8 @@ final class TranslationLane {
             await prepareTranslator()
         }
         do {
-            let raw = try await translator.translate(line.original, from: direction.source,
-                                                     to: direction.target, context: pending.context)
+            let raw = try await translator.translate(line.original, from: direction.source(callLang: callLang),
+                                                     to: direction.target(callLang: callLang), context: pending.context)
             // Names and terms the translator passed through: fixed in the app for every engine
             // (Claude also gets the glossary in its prompt).
             let text = GlossaryTerm.apply(glossary, to: raw, direction: direction)
@@ -760,7 +767,7 @@ final class TranslationLane {
         do {
             let waiting = AppRules.speechWaiting(backlog: speechBacklog, counted: request.counted)
             let rate = AppRules.speechRatePercent(waiting: waiting)
-            let buffers = try await synth.synthesize(request.text, lang: direction.target, ratePercent: rate)
+            let buffers = try await synth.synthesize(request.text, lang: direction.target(callLang: callLang), ratePercent: rate)
             if !buffers.isEmpty { lastSpoken = (request.text, buffers) }
             let done = AppRules.phraseStep(stage: AppRules.PH_SYNTH_QUEUED, event: AppRules.PEV_SYNTHESIZED,
                                            flags: flags(generation: request.generation, hasAudio: !buffers.isEmpty))

@@ -92,6 +92,7 @@ public struct ClaudeRequestBuilder: Sendable {
         switch lang {
         case .ptBR: return "Brazilian Portuguese (pt-BR)"
         case .ru: return "Russian (ru-RU)"
+        case .enUS: return "English (en-US)"
         }
     }
 

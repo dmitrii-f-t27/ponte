@@ -1,6 +1,6 @@
 # Ponte
 
-A live speech translator between Brazilian Portuguese and Russian for calls in any app: Zoom, Google Meet or Teams in a browser, Telegram, WhatsApp, FaceTime. It runs on the Mac and needs no account or cloud service.
+A live speech translator between Brazilian Portuguese (or English) and Russian for calls in any app: Zoom, Google Meet or Teams in a browser, Telegram, WhatsApp, FaceTime. It runs on the Mac and needs no account or cloud service.
 
 - **They speak.** Ponte captures the call app's audio, or all Mac audio, without a driver. It shows the Russian translation as live subtitles, in the main window and in a floating panel above the call. A Russian voice-over in your headphones is optional.
 - **You speak.** Hold the talk key (right ⌥) and speak Russian. Ponte translates it and speaks Portuguese into the call through a virtual microphone (BlackHole 2ch). You can also type a text and press «Сказать».
@@ -129,6 +129,12 @@ This is a work in progress. These parts are verified on a Mac:
     a buffer made before the callback starts (`AudioRules.DownmixScratch`).
 
   Checked locally: 13 specs, 100 spec test blocks; `swift test` 356 tests.
+- 0.1.18: English (`en-US`) call translation (`EN ⇄ RU` alongside `PT-BR ⇄ RU`) and Gatekeeper-clean `.dmg` packaging:
+  - specs and generated C: `SG_LANG_EN_US` (`segment_rules.t27`), `VO_LANG_EN_US` with preferred voices `Samantha`/`Evan`/`Alex` (`voice_rules.t27`, `ponte_tables.py`), `ln_valid_call_lang`/`ln_dir_source_for`/`ln_dir_target_for` (`lane_rules.t27`), and `UI_BTN_CALL_LANG` (`ui_rules.t27`);
+  - app, translation, and probes: `PT-BR | EN` call-language selector (`MainView`, `AppModel`), wizard `en-US` model and `EN ⇄ RU` pack checks (`SetupWizardView`), `en-US` voice picker and test phrase (`SettingsView`), `en-US` routing in `TranslationLane`, `ClaudeTranslator`, `CallAnalyst`, `TranscriptExporter`, and `SpeechProbe`;
+  - distribution: `scripts/make-dmg.sh` builds `dist/Ponte-<version>-macos-arm64.dmg` as an unsigned `.dmg` container holding ad-hoc signed `Ponte.app`, an `Applications` symlink, and `КАК УСТАНОВИТЬ.txt`.
+
+  Checked locally: 13 specs, 100 spec test blocks; `swift test` 360 tests.
 - The camera extension up to 0.1.13: its WebAssembly equals the native C bit for bit (`node camera/test/wasm-vectors.mjs`), and in a headless Chrome with a fake camera and SwiftShader the shader's colours equal `cm_apply_pixel` (`node camera/test/e2e.mjs`, also with Ponte's own link: `PONTE_LINK=1`). On the owner's Mac (BrowserOS, real camera, Apple GPU) 0.1.13 logged «passing frames unchanged [object DOMException]»; its cause is still not known. 0.1.14 reports the failing step and the error, recovers by itself and never hands Meet a closed frame. Checked locally:
   - the WebAssembly equals the native C (157 845 cases);
   - e2e with the fake camera passes, with Ponte's own link too: the shader equals `cm_apply_pixel` within 0/255;

@@ -9,7 +9,9 @@ enum PrefKey {
     static let micAutoMigrated = "micAutoMigrated"  // the one-time move of a stored mic to automatic is done
     static let headphonesUID = "headphonesUID"      // "" = system default output
     static let callOutputUID = "callOutputUID"      // "" = BlackHole, found automatically
+    static let callLanguage = "callLanguage"        // "pt-BR" | "en-US"
     static let voicePT = "voicePT"                  // "" = best available
+    static let voiceEN = "voiceEN"                  // "" = best available
     static let voiceRU = "voiceRU"
     static let speakRussian = "speakRussian"
     static let peerSecret = "peerSecret"            // removed at launch: 0.1.12 stored the code (now per call only)

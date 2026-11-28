@@ -270,6 +270,7 @@ enum AppRules {
     static let BTN_TEST_CALL: Int32 = UI_BTN_TEST_CALL
     static let BTN_TEST_HEADPHONES: Int32 = UI_BTN_TEST_HEADPHONES
     static let BTN_VOICE_TOGGLE: Int32 = UI_BTN_VOICE_TOGGLE
+    static let BTN_CALL_LANG: Int32 = UI_BTN_CALL_LANG
 
     static func buttonEnabled(button: Int32, runState: Int32, incomingLines: Int32, outgoingLines: Int32,
                               hasBlackHole: Bool, busy: Bool) -> Bool {
@@ -485,7 +486,14 @@ enum AppRules {
 
     static let DIR_INCOMING: Int32 = LN_DIR_INCOMING
     static let DIR_OUTGOING: Int32 = LN_DIR_OUTGOING
+    static let LANG_PT_BR: Int32 = LN_LANG_PT_BR
+    static let LANG_RU: Int32 = LN_LANG_RU
+    static let LANG_EN_US: Int32 = LN_LANG_EN_US
+    static let DEFAULT_CALL_LANG: Int32 = LN_DEFAULT_CALL_LANG
     static func directionCode(_ direction: Direction) -> Int32 { direction.specCode }
+    static func validCallLang(_ lang: Int32) -> Int32 { ln_valid_call_lang(lang) }
+    static func dirSource(direction: Int32, callLang: Int32) -> Int32 { ln_dir_source_for(direction, callLang) }
+    static func dirTarget(direction: Int32, callLang: Int32) -> Int32 { ln_dir_target_for(direction, callLang) }
 
     /// Defaults of the settings: «Авто» and the right Option key.
     static let DEFAULT_MODE: Int32 = LN_DEFAULT_MODE

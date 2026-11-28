@@ -114,6 +114,8 @@ struct AppTestPacksMissing: Error {}
 final class AppTestTranslator: Translator {
     let name = "test"
     private(set) var calls: [(text: String, context: [String])] = []
+    private(set) var routes: [(from: Lang, to: Lang)] = []
+    private(set) var preparedRoutes: [(from: Lang, to: Lang)] = []
     private(set) var prepareCount = 0
     var clock: AppTestClock?
     /// Simulated translation time, applied to the test clock.
@@ -127,11 +129,13 @@ final class AppTestTranslator: Translator {
 
     func prepare(from: Lang, to: Lang) async throws {
         prepareCount += 1
+        preparedRoutes.append((from, to))
         if broken { throw AppTestPacksMissing() }
     }
 
     func translate(_ text: String, from: Lang, to: Lang, context: [String]) async throws -> String {
         calls.append((text, context))
+        routes.append((from, to))
         if broken { throw AppTestPacksMissing() }
         if let stuck { await stuck.wait() }
         if let delay = realDelay[text] { try await Task.sleep(for: delay) }
@@ -142,6 +146,7 @@ final class AppTestTranslator: Translator {
 
 final class AppTestSynth: SpeechSynth {
     private(set) var texts: [String] = []
+    private(set) var langs: [Lang] = []
     private(set) var rates: [Int32] = []
     private var labels: [ObjectIdentifier: String] = [:]
 
@@ -152,6 +157,7 @@ final class AppTestSynth: SpeechSynth {
 
     func synthesize(_ text: String, lang: Lang) async throws -> [AVAudioPCMBuffer] {
         texts.append(text)
+        langs.append(lang)
         let format = AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1)!
         let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 160)!
         buffer.frameLength = 160
@@ -211,14 +217,14 @@ final class AppTestRig {
     var events: [LaneEvent] = []
     let lane: TranslationLane
 
-    init(direction: Direction = .outgoing, mode: CaptureMode = .continuous, speak: Bool = true,
+    init(direction: Direction = .outgoing, callLang: Lang = .ptBR, mode: CaptureMode = .continuous, speak: Bool = true,
          memory: ConversationMemory = ConversationMemory(), finishWaitMs: Int64 = AppRules.SESSION_FINISH_WAIT_MS,
          stopTranslateWaitMs: Int64 = AppRules.STOP_TRANSLATE_WAIT_MS) {
         translator.clock = clock
         let box = AppTestBox()
-        lane = TranslationLane(direction: direction, source: source,
+        lane = TranslationLane(direction: direction, callLang: callLang, source: source,
                                makeTranscriber: {
-                                   let t = AppTestTranscriber(language: direction.source)
+                                   let t = AppTestTranscriber(language: direction.source(callLang: callLang))
                                    box.items.append(t)
                                    return t
                                },
@@ -902,6 +908,7 @@ private typealias R = AppRules
     #expect(on(R.BTN_TALK_PAD, R.RUN_RUNNING) && !on(R.BTN_TALK_PAD, R.RUN_IDLE))
     #expect(on(R.BTN_TEST_CALL, R.RUN_IDLE) && !on(R.BTN_TEST_CALL, R.RUN_IDLE, bh: false) && !on(R.BTN_TEST_CALL, R.RUN_IDLE, busy: true))
     #expect(on(R.BTN_TEST_HEADPHONES, R.RUN_IDLE, bh: false) && !on(R.BTN_TEST_HEADPHONES, R.RUN_IDLE, busy: true))
+    #expect(on(R.BTN_CALL_LANG, R.RUN_IDLE) && !on(R.BTN_CALL_LANG, R.RUN_RUNNING))
     #expect(!on(0, R.RUN_RUNNING))
 }
 
@@ -1042,6 +1049,10 @@ private typealias R = AppRules
     #expect(options.wizardStep == 2 && options.appearance == "dark")
     #expect(!LaunchOptions(arguments: ["PonteAutostart": "NO"]).autostart)
     #expect(LaunchOptions(arguments: ["PonteTranscriptDir": "/tmp/x"]).isTestMode)
+    #expect(LaunchOptions(arguments: ["PonteCallLang": "en-US"]).callLanguage == .enUS)
+    #expect(LaunchOptions(arguments: ["PonteCallLang": "EN"]).callLanguage == .enUS)
+    #expect(LaunchOptions(arguments: ["PonteCallLang": "pt-BR"]).callLanguage == .ptBR)
+    #expect(LaunchOptions(arguments: ["PonteCallLang": "unknown"]).callLanguage == nil)
 }
 
 /// The synthesizer renders 22 050 Hz mono; the call output runs at 48 kHz. The sink resamples
@@ -1207,4 +1218,65 @@ private typealias R = AppRules
     ptt.lane.setKeyHeld(true)                                           // the next key press still opens a session
     try await appTestWait("listening again") { ptt.allTranscribers.count == 2 && ptt.current?.startCount == 1 }
     await ptt.lane.stop()
+}
+
+// MARK: - English call language (en-US <-> ru-RU)
+
+@MainActor @Test func englishCallLanguageRoutesLanesAndExportsTranscript() async throws {
+    let incoming = AppTestRig(direction: .incoming, callLang: .enUS)
+    try await incoming.lane.start()
+    try await appTestWait("incoming listening") { incoming.current?.startCount == 1 }
+    incoming.current?.say("Good morning!")
+    try await appTestWait("incoming translated") { incoming.translatedLines.count == 1 && !incoming.synth.langs.isEmpty }
+    let inLine = try #require(incoming.translatedLines.first)
+    #expect(inLine.sourceLang == .enUS && inLine.targetLang == .ru)
+    #expect(incoming.current?.language == .enUS)
+    let inPrep = try #require(incoming.translator.preparedRoutes.first)
+    let inRoute = try #require(incoming.translator.routes.first)
+    #expect(inPrep.from == .enUS && inPrep.to == .ru)
+    #expect(inRoute.from == .enUS && inRoute.to == .ru)
+    #expect(incoming.synth.langs.first == .ru)
+    await incoming.lane.stop()
+
+    let outgoing = AppTestRig(direction: .outgoing, callLang: .enUS, mode: .pushToTalk)
+    try await outgoing.lane.start()
+    outgoing.lane.speakText("Добрый день!")
+    try await appTestWait("outgoing spoken") { outgoing.translatedLines.count == 1 && !outgoing.synth.langs.isEmpty }
+    let outLine = try #require(outgoing.translatedLines.first)
+    #expect(outLine.sourceLang == .ru && outLine.targetLang == .enUS)
+    #expect(outgoing.current?.language == .ru)
+    let outPrep = try #require(outgoing.translator.preparedRoutes.first)
+    let outRoute = try #require(outgoing.translator.routes.first)
+    #expect(outPrep.from == .ru && outPrep.to == .enUS)
+    #expect(outRoute.from == .ru && outRoute.to == .enUS)
+    #expect(outgoing.synth.langs.first == .enUS)
+    await outgoing.lane.stop()
+
+    let utc = TimeZone(identifier: "UTC")!
+    let start = Date(timeIntervalSince1970: 1_791_725_100)
+    let md = TranscriptExporter.markdown(lines: [inLine, outLine], startedAt: start, sourceName: "Zoom", timeZone: utc)
+    #expect(md.contains("(en-US → ru-RU)"))
+    #expect(md.contains("(ru-RU → en-US)"))
+}
+
+@MainActor @Test func appModelReflectsCallLanguageState() {
+    let d = UserDefaults.standard
+    let prevCallLang = d.object(forKey: PrefKey.callLanguage)
+    let prevMic = d.object(forKey: PrefKey.micUID)
+    let prevMigrated = d.object(forKey: PrefKey.micAutoMigrated)
+    defer {
+        if let prevCallLang { d.set(prevCallLang, forKey: PrefKey.callLanguage) } else { d.removeObject(forKey: PrefKey.callLanguage) }
+        if let prevMic { d.set(prevMic, forKey: PrefKey.micUID) } else { d.removeObject(forKey: PrefKey.micUID) }
+        if let prevMigrated { d.set(prevMigrated, forKey: PrefKey.micAutoMigrated) } else { d.removeObject(forKey: PrefKey.micAutoMigrated) }
+    }
+
+    let model = AppModel(launch: LaunchOptions(arguments: ["PonteCallLang": "en-US"]))
+    #expect(model.callLanguage == .enUS)
+    #expect(model.outgoingColumnTitle == "Я → по-английски")
+    #expect(model.currentTestPhrase == AppModel.testPhraseEN)
+
+    model.callLanguage = .ru
+    #expect(model.callLanguage == .ptBR)
+    #expect(model.outgoingColumnTitle == "Я → по-португальски")
+    #expect(model.currentTestPhrase == AppModel.testPhrase)
 }

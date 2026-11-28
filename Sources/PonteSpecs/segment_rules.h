@@ -83,6 +83,7 @@
 #define SG_CONTINUATION 128
 #define SG_LANG_PT_BR 0
 #define SG_LANG_RU 1
+#define SG_LANG_EN_US 2
 #define SG_MODULE_SPEECH 0
 #define SG_MODULE_DICTATION 1
 #define SG_FAST_RESULTS_DEFAULT 1
@@ -1026,6 +1027,7 @@ void test_sg_moved_rules(void) {
     assert((sg_timed_word(inf, 2.0, 3) == false));
     assert((sg_transcriber_kind(SG_LANG_PT_BR) == SG_MODULE_SPEECH));
     assert((sg_transcriber_kind(SG_LANG_RU) == SG_MODULE_DICTATION));
+    assert((sg_transcriber_kind(SG_LANG_EN_US) == SG_MODULE_SPEECH));
     assert((sg_activity_step(true, true, 1.0, true, 1.06) == SG_ACTIVITY_SEGMENT_CLOSES));
     assert((sg_activity_step(true, true, 1.0, true, 1.04) == SG_ACTIVITY_SILENCE_ENDS));
     assert((sg_activity_step(true, true, 1.0, false, 1.5) == SG_ACTIVITY_SILENCE_ENDS_VOICE_STARTS));

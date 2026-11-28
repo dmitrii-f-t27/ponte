@@ -47,7 +47,7 @@ private struct LegacyActivity {
 
     @Test func constantsAndCodes() {
         let log = DiffLog("moved speech constants and codes")
-        log.check([F.langCode(.ptBR), F.langCode(.ru)], [0, 1], "langCode")
+        log.check([F.langCode(.ptBR), F.langCode(.ru), F.langCode(.enUS)], [0, 1, 2], "langCode")
         for lang in Lang.allCases {
             log.check(F.transcriberKind(lang), L.transcriberKind(language: F.langCode(lang)), lang.rawValue)
             log.check(F.preferredVoiceNames(lang), L.preferredVoiceNames(language: F.langCode(lang)), lang.rawValue)

@@ -45,8 +45,10 @@ pub const VO_RATE_MILLI_MAX : i64 = 1000;
 ; Identifier parts of novelty voices, then the preferred voice names
 pub const VO_ROW_FIRST_PREFERRED_PT : i64 = 2;
 pub const VO_ROW_FIRST_PREFERRED_RU : i64 = 5;
+pub const VO_ROW_FIRST_PREFERRED_EN : i64 = 8;
 pub const VO_PREFERRED_PT_COUNT : i64 = 3;
 pub const VO_PREFERRED_RU_COUNT : i64 = 3;
+pub const VO_PREFERRED_EN_COUNT : i64 = 3;
 ; .eloquence.
 pub const VO_ROW_ELOQUENCE : i64 = 0;
 ; .speech.synthesis.voice.
@@ -63,10 +65,16 @@ pub const VO_ROW_PREFERRED_RU_0 : i64 = 5;
 pub const VO_ROW_PREFERRED_RU_1 : i64 = 6;
 ; Katya
 pub const VO_ROW_PREFERRED_RU_2 : i64 = 7;
-pub const VO_ROW_COUNT : i64 = 8;
-pub const VO_ROW_TEXT : [71]u8 = [46, 101, 108, 111, 113, 117, 101, 110, 99, 101, 46, 46, 115, 112, 101, 101, 99, 104, 46, 115, 121, 110, 116, 104, 101, 115, 105, 115, 46, 118, 111, 105, 99, 101, 46, 76, 117, 99, 105, 97, 110, 97, 70, 101, 108, 105, 112, 101, 70, 101, 114, 110, 97, 110, 100, 97, 77, 105, 108, 101, 110, 97, 89, 117, 114, 105, 75, 97, 116, 121, 97];
-pub const VO_ROW_OFFSETS : [8]u32 = [0, 11, 35, 42, 48, 56, 62, 66];
-pub const VO_ROW_LENGTHS : [8]u32 = [11, 24, 7, 6, 8, 6, 4, 5];
+; Samantha
+pub const VO_ROW_PREFERRED_EN_0 : i64 = 8;
+; Evan
+pub const VO_ROW_PREFERRED_EN_1 : i64 = 9;
+; Alex
+pub const VO_ROW_PREFERRED_EN_2 : i64 = 10;
+pub const VO_ROW_COUNT : i64 = 11;
+pub const VO_ROW_TEXT : [87]u8 = [46, 101, 108, 111, 113, 117, 101, 110, 99, 101, 46, 46, 115, 112, 101, 101, 99, 104, 46, 115, 121, 110, 116, 104, 101, 115, 105, 115, 46, 118, 111, 105, 99, 101, 46, 76, 117, 99, 105, 97, 110, 97, 70, 101, 108, 105, 112, 101, 70, 101, 114, 110, 97, 110, 100, 97, 77, 105, 108, 101, 110, 97, 89, 117, 114, 105, 75, 97, 116, 121, 97, 83, 97, 109, 97, 110, 116, 104, 97, 69, 118, 97, 110, 65, 108, 101, 120];
+pub const VO_ROW_OFFSETS : [11]u32 = [0, 11, 35, 42, 48, 56, 62, 66, 71, 79, 83];
+pub const VO_ROW_LENGTHS : [11]u32 = [11, 24, 7, 6, 8, 6, 4, 5, 8, 4, 4];
 ; Texts for the tests
 ; com.apple.eloquence.pt-BR.Eddy
 pub const VO_FX_EDDY : i64 = 0;
@@ -156,6 +164,7 @@ pub fn vo_utterance_rate_milli(rate_percent: i64, base_rate_milli: i64) -> i64 {
 ; Languages (the same codes as SG_LANG_* in segment_rules.t27).
 pub const VO_LANG_PT_BR : i64 = 0;
 pub const VO_LANG_RU : i64 = 1;
+pub const VO_LANG_EN_US : i64 = 2;
 ; Which voice speaks: the one saved in the settings, the best installed one, or the language's default.
 pub const VO_SOURCE_SAVED : i64 = 0;
 pub const VO_SOURCE_BEST : i64 = 1;
@@ -166,6 +175,7 @@ pub const VO_MILLI : f32 = 1000.0;
 pub fn vo_preferred_count(language: i64) -> i64 {
     if (language == VO_LANG_PT_BR) { return VO_PREFERRED_PT_COUNT; }
     if (language == VO_LANG_RU) { return VO_PREFERRED_RU_COUNT; }
+    if (language == VO_LANG_EN_US) { return VO_PREFERRED_EN_COUNT; }
     return 0;
 }
 
@@ -173,6 +183,7 @@ pub fn vo_preferred_name(language: i64, index: i64, out: [1024]u8) -> i64 {
     if (index < 0 or index >= vo_preferred_count(language)) { return 0; }
     var row: i64 = VO_ROW_FIRST_PREFERRED_PT + index;
     if (language == VO_LANG_RU) { row = VO_ROW_FIRST_PREFERRED_RU + index; }
+    if (language == VO_LANG_EN_US) { row = VO_ROW_FIRST_PREFERRED_EN + index; }
     var off: i64 = VO_ROW_OFFSETS[row];
     var n: i64 = VO_ROW_LENGTHS[row];
     var i: i64 = 0;
@@ -371,11 +382,15 @@ test vo_moved_rules {
     var out: [1024]u8 = [0; 1024];
     assert vo_preferred_count(VO_LANG_PT_BR) == 3;
     assert vo_preferred_count(VO_LANG_RU) == 3;
+    assert vo_preferred_count(VO_LANG_EN_US) == 3;
     assert vo_preferred_count(7) == 0;
     assert vo_preferred_name(VO_LANG_PT_BR, 0, out) == 7;
     assert out[0] == 76;
     assert vo_preferred_name(VO_LANG_RU, 0, out) == 6;
     assert out[0] == 77;
+    assert vo_preferred_name(VO_LANG_EN_US, 0, out) == 8;
+    assert out[0] == 83;
+    assert vo_preferred_name(VO_LANG_EN_US, 3, out) == 0;
     assert vo_preferred_name(VO_LANG_RU, 3, out) == 0;
     assert vo_preferred_name(VO_LANG_PT_BR, -1, out) == 0;
     assert vo_voice_before(2, 1, 1, 1) == true;

@@ -91,6 +91,7 @@ private struct DevicesSettings: View {
 private struct VoiceSettings: View {
     @Environment(AppModel.self) private var model
     @State private var ptVoices: [SpeechVoice] = []
+    @State private var enVoices: [SpeechVoice] = []
     @State private var ruVoices: [SpeechVoice] = []
 
     var body: some View {
@@ -100,6 +101,10 @@ private struct VoiceSettings: View {
                 Picker("Голос pt-BR (в звонок)", selection: $model.voicePT) {
                     Text("Автоматически — лучший").tag("")
                     ForEach(ptVoices, id: \.id) { Text($0.name).tag($0.id) }
+                }
+                Picker("Голос en-US (в звонок)", selection: $model.voiceEN) {
+                    Text("Автоматически — лучший").tag("")
+                    ForEach(enVoices, id: \.id) { Text($0.name).tag($0.id) }
                 }
                 Picker("Голос ru (в наушники)", selection: $model.voiceRU) {
                     Text("Автоматически — лучший").tag("")
@@ -125,6 +130,7 @@ private struct VoiceSettings: View {
         .formStyle(.grouped)
         .onAppear {
             ptVoices = SystemSpeechSynth.voices(for: .ptBR)
+            enVoices = SystemSpeechSynth.voices(for: .enUS)
             ruVoices = SystemSpeechSynth.voices(for: .ru)
         }
     }
@@ -203,7 +209,7 @@ private struct GlossarySettings: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Text("Português (BR)").frame(maxWidth: .infinity, alignment: .leading)
+                Text("Português / English").frame(maxWidth: .infinity, alignment: .leading)
                 Text("Русский").frame(maxWidth: .infinity, alignment: .leading)
                 Color.clear.frame(width: 24)
             }
