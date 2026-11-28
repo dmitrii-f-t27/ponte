@@ -7,10 +7,17 @@ import Translation
 // has canRequestDownloads == false). SwiftUI `.translationTask` gets a session that may ask the
 // system to download: macOS shows its own prompt, the owner confirms it.
 
+private let packPairs: [(Lang, Lang, String)] = [
+    (.ptBR, .ru, "pt-BR → ru"),
+    (.ru, .ptBR, "ru → pt-BR"),
+    (.enUS, .ru, "en-US → ru"),
+    (.ru, .enUS, "ru → en-US"),
+]
+
 private struct PackDownloadView: View {
     @State private var configuration: TranslationSession.Configuration? =
-        TranslationSession.Configuration(source: Lang.ptBR.language, target: Lang.ru.language)
-    @State private var lines: [String] = ["Ponte: языковые пакеты перевода pt-BR ⇄ ru"]
+        TranslationSession.Configuration(source: packPairs[0].0.language, target: packPairs[0].1.language)
+    @State private var lines: [String] = ["Ponte: языковые пакеты перевода pt-BR|en-US ⇄ ru-RU"]
     @State private var step = 0
 
     var body: some View {
@@ -18,9 +25,9 @@ private struct PackDownloadView: View {
             ForEach(lines, id: \.self) { Text($0) }
         }
         .padding(20)
-        .frame(width: 460, height: 180, alignment: .topLeading)
+        .frame(width: 460, height: 220, alignment: .topLeading)
         .translationTask(configuration) { session in
-            let pair = step == 0 ? "pt-BR → ru" : "ru → pt-BR"
+            let pair = packPairs[step].2
             do {
                 try await session.prepareTranslation()
                 lines.append("\(pair): пакет установлен")
@@ -30,8 +37,8 @@ private struct PackDownloadView: View {
                 print("\(pair): error \(error)")
             }
             step += 1
-            if step == 1 {
-                configuration = TranslationSession.Configuration(source: Lang.ru.language, target: Lang.ptBR.language)
+            if step < packPairs.count {
+                configuration = TranslationSession.Configuration(source: packPairs[step].0.language, target: packPairs[step].1.language)
             } else {
                 try? await Task.sleep(for: .seconds(2))
                 NSApplication.shared.terminate(nil)

@@ -52,7 +52,7 @@ enum TranscriptExporter {
         }.map(\.element)
         for line in ordered {
             let who = Self.isTheirs(line.direction) ? "Они" : "Я"
-            let route = "\(line.direction.source.rawValue) → \(line.direction.target.rawValue)"
+            let route = "\(line.sourceLang.rawValue) → \(line.targetLang.rawValue)"
             var header = "\n**\(second.string(from: line.at)) · \(who)** (\(route))"
             if let latency = line.latency {
                 header += String(format: " · задержка %.1f с", latency)

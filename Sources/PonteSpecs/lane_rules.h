@@ -114,6 +114,8 @@
 #define LN_DIR_OUTGOING 1
 #define LN_LANG_PT_BR 0
 #define LN_LANG_RU 1
+#define LN_LANG_EN_US 2
+#define LN_DEFAULT_CALL_LANG 0
 #define LN_DEFAULT_MODE 0
 #define LN_DEFAULT_PTT_KEY 0
 #define LN_STOP_SEGMENT_WAIT_MS 3000
@@ -202,8 +204,11 @@ int32_t ln_segment_close(bool started, bool closed);
 int32_t ln_source_kind(bool has_test_file);
 bool ln_requests_mic_permission(bool mic_is_live, int64_t mic_decision);
 int32_t ln_call_output(bool has_sink, bool has_blackhole);
+int32_t ln_valid_call_lang(int32_t lang);
 int32_t ln_dir_source(int32_t direction);
 int32_t ln_dir_target(int32_t direction);
+int32_t ln_dir_source_for(int32_t direction, int32_t call_lang);
+int32_t ln_dir_target_for(int32_t direction, int32_t call_lang);
 int32_t ln_lane_mode(int32_t direction, int32_t outgoing_mode);
 bool ln_lane_speaks(int32_t direction, bool speak_russian);
 bool ln_own_voice_available(bool running, bool has_call_output);
@@ -766,6 +771,13 @@ int32_t ln_call_output(bool has_sink, bool has_blackhole) {
     return LN_OUT_NONE;
 }
 
+int32_t ln_valid_call_lang(int32_t lang) {
+    if ((lang == LN_LANG_EN_US)) {
+        return LN_LANG_EN_US;
+    }
+    return LN_LANG_PT_BR;
+}
+
 int32_t ln_dir_source(int32_t direction) {
     if ((direction == LN_DIR_INCOMING)) {
         return LN_LANG_PT_BR;
@@ -778,6 +790,20 @@ int32_t ln_dir_target(int32_t direction) {
         return LN_LANG_RU;
     }
     return LN_LANG_PT_BR;
+}
+
+int32_t ln_dir_source_for(int32_t direction, int32_t call_lang) {
+    if ((direction == LN_DIR_INCOMING)) {
+        return ln_valid_call_lang(call_lang);
+    }
+    return LN_LANG_RU;
+}
+
+int32_t ln_dir_target_for(int32_t direction, int32_t call_lang) {
+    if ((direction == LN_DIR_INCOMING)) {
+        return LN_LANG_RU;
+    }
+    return ln_valid_call_lang(call_lang);
 }
 
 int32_t ln_lane_mode(int32_t direction, int32_t outgoing_mode) {
@@ -1173,6 +1199,21 @@ void test_ln_moved_rules(void) {
         assert((ln_dir_source(LN_DIR_OUTGOING) != LN_LANG_PT_BR));
     }
     assert((ln_dir_source(7) == LN_LANG_RU));
+    assert((LN_DEFAULT_CALL_LANG == LN_LANG_PT_BR));
+    assert((ln_valid_call_lang(LN_LANG_PT_BR) == LN_LANG_PT_BR));
+    assert((ln_valid_call_lang(LN_LANG_EN_US) == LN_LANG_EN_US));
+    assert((ln_valid_call_lang(LN_LANG_RU) == LN_LANG_PT_BR));
+    assert((ln_valid_call_lang(99) == LN_LANG_PT_BR));
+    assert((ln_dir_source_for(LN_DIR_INCOMING, LN_LANG_PT_BR) == LN_LANG_PT_BR));
+    assert((ln_dir_target_for(LN_DIR_INCOMING, LN_LANG_PT_BR) == LN_LANG_RU));
+    assert((ln_dir_source_for(LN_DIR_OUTGOING, LN_LANG_PT_BR) == LN_LANG_RU));
+    assert((ln_dir_target_for(LN_DIR_OUTGOING, LN_LANG_PT_BR) == LN_LANG_PT_BR));
+    assert((ln_dir_source_for(LN_DIR_INCOMING, LN_LANG_EN_US) == LN_LANG_EN_US));
+    assert((ln_dir_target_for(LN_DIR_INCOMING, LN_LANG_EN_US) == LN_LANG_RU));
+    assert((ln_dir_source_for(LN_DIR_OUTGOING, LN_LANG_EN_US) == LN_LANG_RU));
+    assert((ln_dir_target_for(LN_DIR_OUTGOING, LN_LANG_EN_US) == LN_LANG_EN_US));
+    assert((ln_dir_source_for(LN_DIR_INCOMING, 7) == LN_LANG_PT_BR));
+    assert((ln_dir_target_for(LN_DIR_OUTGOING, 7) == LN_LANG_PT_BR));
     assert((ln_ptt_local(LN_PTT_SCOPE_WINDOW) == true));
     assert((ln_ptt_local(LN_PTT_SCOPE_NONE) == false));
     assert((ln_ptt_global(LN_PTT_SCOPE_GLOBAL) == true));

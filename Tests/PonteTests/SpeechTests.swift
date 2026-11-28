@@ -339,6 +339,15 @@ private final class FakeTranslator: Translator, @unchecked Sendable {
         #expect(s.hasPrefix("Translate the spoken phrase from Russian (ru-RU) to Brazilian Portuguese (pt-BR)."))
     }
 
+    @Test func englishDirectionPrompts() {
+        let builder = ClaudeRequestBuilder(glossary: ["Ponte": "Понте"])
+        let enToRu = builder.systemPrompt(from: .enUS, to: .ru)
+        let ruToEn = builder.systemPrompt(from: .ru, to: .enUS)
+        #expect(enToRu.hasPrefix("Translate the spoken phrase from English (en-US) to Russian (ru-RU)."))
+        #expect(ruToEn.hasPrefix("Translate the spoken phrase from Russian (ru-RU) to English (en-US)."))
+        #expect(enToRu.contains("- Ponte → Понте"))
+    }
+
     @Test func parseReplies() throws {
         let ok = #"{"content":[{"type":"thinking","thinking":"","signature":"x"},{"type":"text","text":" Доброе утро. "}],"stop_reason":"end_turn"}"#
         #expect(try ClaudeRequestBuilder.parseResponse(Data(ok.utf8), status: 200) == "Доброе утро.")
@@ -391,6 +400,15 @@ private final class FakeTranslator: Translator, @unchecked Sendable {
         ]
         let ranked = VoiceRanking.rank(voices, preferredNames: VoiceRanking.preferredNames(for: .ptBR))
         #expect(ranked.map(\.name) == ["Felipe", "Luciana", "Eddy", "Flo"])
+
+        let enVoices = [
+            SpeechVoice(id: "com.apple.eloquence.en-US.Eddy", name: "Eddy", quality: .compact, language: "en-US"),
+            SpeechVoice(id: "com.apple.voice.compact.en-US.Samantha", name: "Samantha", quality: .compact, language: "en-US"),
+            SpeechVoice(id: "com.apple.voice.enhanced.en-US.Evan", name: "Evan", quality: .enhanced, language: "en-US"),
+        ]
+        #expect(VoiceRanking.preferredNames(for: .enUS) == ["Samantha", "Evan", "Alex"])
+        let rankedEN = VoiceRanking.rank(enVoices, preferredNames: VoiceRanking.preferredNames(for: .enUS))
+        #expect(rankedEN.map(\.name) == ["Evan", "Samantha", "Eddy"])
     }
 
     @Test func installedVoicesOnThisMac() {

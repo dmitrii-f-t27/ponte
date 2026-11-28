@@ -332,10 +332,11 @@ pub fn sg_cut_byte_index(text: [8192]u8, len: i64, max_bytes: i64, min_bytes: i6
 }
 
 ; --- Rules moved here from AppleTranscriber, VoiceActivity and AudioConversion (2026-10-11) ------------------
-; Languages and the SpeechAnalyzer module each uses: SpeechTranscriber for pt-BR, DictationTranscriber for
-; ru-RU (SpeechTranscriber has no Russian).
+; Languages and the SpeechAnalyzer module each uses: SpeechTranscriber for pt-BR and en-US,
+; DictationTranscriber for ru-RU (SpeechTranscriber has no Russian).
 pub const SG_LANG_PT_BR : i64 = 0;
 pub const SG_LANG_RU : i64 = 1;
+pub const SG_LANG_EN_US : i64 = 2;
 pub const SG_MODULE_SPEECH : i64 = 0;
 pub const SG_MODULE_DICTATION : i64 = 1;
 ; AppleTranscriber defaults: fast results for pt-BR, and Ponte's own cuts on (1 = on).
@@ -1001,6 +1002,7 @@ test sg_moved_rules {
     assert sg_timed_word(inf, 2.0, 3) == false;
     assert sg_transcriber_kind(SG_LANG_PT_BR) == SG_MODULE_SPEECH;
     assert sg_transcriber_kind(SG_LANG_RU) == SG_MODULE_DICTATION;
+    assert sg_transcriber_kind(SG_LANG_EN_US) == SG_MODULE_SPEECH;
     // The level meter's state machine for every presence of silence and voice.
     assert sg_activity_step(true, true, 1.0, true, 1.06) == SG_ACTIVITY_SEGMENT_CLOSES;
     assert sg_activity_step(true, true, 1.0, true, 1.04) == SG_ACTIVITY_SILENCE_ENDS;

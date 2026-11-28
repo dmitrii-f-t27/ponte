@@ -663,7 +663,11 @@ extension SpeechRulesLegacy {
 
     /// VoiceRanking.preferredNames.
     static func preferredVoiceNames(language: Int) -> [String] {
-        language == 1 ? ["Milena", "Yuri", "Katya"] : ["Luciana", "Felipe", "Fernanda"]
+        switch language {
+        case 2: return ["Samantha", "Evan", "Alex"]
+        case 1: return ["Milena", "Yuri", "Katya"]
+        default: return ["Luciana", "Felipe", "Fernanda"]
+        }
     }
 
     /// VoiceRanking.rank's sort.

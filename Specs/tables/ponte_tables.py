@@ -107,6 +107,7 @@ VOICE_WORDS = [
 # VoiceRanking.preferredNames: the preferred voice names per language, best first.
 PREFERRED_VOICES_PT = ["Luciana", "Felipe", "Fernanda"]
 PREFERRED_VOICES_RU = ["Milena", "Yuri", "Katya"]
+PREFERRED_VOICES_EN = ["Samantha", "Evan", "Alex"]
 
 # --- context_rules.t27 ---------------------------------------------------------------------------------
 # ClaudeRequestBuilder.effort: the effort names by code.
@@ -235,10 +236,14 @@ def main():
     voice_rows += [(f"PREFERRED_PT_{i}", n) for i, n in enumerate(PREFERRED_VOICES_PT)]
     first_ru = len(voice_rows)
     voice_rows += [(f"PREFERRED_RU_{i}", n) for i, n in enumerate(PREFERRED_VOICES_RU)]
+    first_en = len(voice_rows)
+    voice_rows += [(f"PREFERRED_EN_{i}", n) for i, n in enumerate(PREFERRED_VOICES_EN)]
     voice_constants = [f"pub const VO_ROW_FIRST_PREFERRED_PT : i64 = {first_pt};",
                        f"pub const VO_ROW_FIRST_PREFERRED_RU : i64 = {first_ru};",
+                       f"pub const VO_ROW_FIRST_PREFERRED_EN : i64 = {first_en};",
                        f"pub const VO_PREFERRED_PT_COUNT : i64 = {len(PREFERRED_VOICES_PT)};",
-                       f"pub const VO_PREFERRED_RU_COUNT : i64 = {len(PREFERRED_VOICES_RU)};"]
+                       f"pub const VO_PREFERRED_RU_COUNT : i64 = {len(PREFERRED_VOICES_RU)};",
+                       f"pub const VO_PREFERRED_EN_COUNT : i64 = {len(PREFERRED_VOICES_EN)};"]
     voice = table("VO_ROW", "Identifier parts of novelty voices, then the preferred voice names", voice_rows, voice_constants)
     voice += table("VO_FX", "Texts for the tests", VOICE_FIXTURES, [])
     write_block("voice_rules.t27", voice)

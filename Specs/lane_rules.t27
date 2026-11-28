@@ -384,6 +384,8 @@ pub const LN_DIR_OUTGOING : i32 = 1;
 ; Languages (the same codes as SG_LANG_* in segment_rules.t27 and VO_LANG_* in voice_rules.t27).
 pub const LN_LANG_PT_BR : i32 = 0;
 pub const LN_LANG_RU : i32 = 1;
+pub const LN_LANG_EN_US : i32 = 2;
+pub const LN_DEFAULT_CALL_LANG : i32 = 0;
 ; Defaults of the settings: the outgoing mode and the push-to-talk key.
 pub const LN_DEFAULT_MODE : i32 = 0;
 pub const LN_DEFAULT_PTT_KEY : i32 = 0;
@@ -679,6 +681,12 @@ pub fn ln_call_output(has_sink: bool, has_blackhole: bool) -> i32 {
     return LN_OUT_NONE;
 }
 
+; Valid call languages: en-US stays en-US; anything else defaults to pt-BR.
+pub fn ln_valid_call_lang(lang: i32) -> i32 {
+    if (lang == LN_LANG_EN_US) { return LN_LANG_EN_US; }
+    return LN_LANG_PT_BR;
+}
+
 ; The language a direction listens to and the one it translates into (Direction.source and .target, moved from
 ; Contracts.swift 2026-10-15): incoming hears pt-BR and gives Russian, outgoing hears Russian and gives pt-BR. An
 ; unknown direction is the outgoing one (Swift has only the two).
@@ -690,6 +698,16 @@ pub fn ln_dir_source(direction: i32) -> i32 {
 pub fn ln_dir_target(direction: i32) -> i32 {
     if (direction == LN_DIR_INCOMING) { return LN_LANG_RU; }
     return LN_LANG_PT_BR;
+}
+
+pub fn ln_dir_source_for(direction: i32, call_lang: i32) -> i32 {
+    if (direction == LN_DIR_INCOMING) { return ln_valid_call_lang(call_lang); }
+    return LN_LANG_RU;
+}
+
+pub fn ln_dir_target_for(direction: i32, call_lang: i32) -> i32 {
+    if (direction == LN_DIR_INCOMING) { return LN_LANG_RU; }
+    return ln_valid_call_lang(call_lang);
 }
 
 ; The incoming lane always transcribes everything. The outgoing lane is push-to-talk only: the owner
@@ -1094,6 +1112,21 @@ test ln_moved_rules {
     if (ln_glossary_source_is_pt(LN_DIR_INCOMING)) { assert ln_dir_source(LN_DIR_INCOMING) == LN_LANG_PT_BR; }
     if (ln_glossary_source_is_pt(LN_DIR_OUTGOING) == false) { assert ln_dir_source(LN_DIR_OUTGOING) != LN_LANG_PT_BR; }
     assert ln_dir_source(7) == LN_LANG_RU;
+    assert LN_DEFAULT_CALL_LANG == LN_LANG_PT_BR;
+    assert ln_valid_call_lang(LN_LANG_PT_BR) == LN_LANG_PT_BR;
+    assert ln_valid_call_lang(LN_LANG_EN_US) == LN_LANG_EN_US;
+    assert ln_valid_call_lang(LN_LANG_RU) == LN_LANG_PT_BR;
+    assert ln_valid_call_lang(99) == LN_LANG_PT_BR;
+    assert ln_dir_source_for(LN_DIR_INCOMING, LN_LANG_PT_BR) == LN_LANG_PT_BR;
+    assert ln_dir_target_for(LN_DIR_INCOMING, LN_LANG_PT_BR) == LN_LANG_RU;
+    assert ln_dir_source_for(LN_DIR_OUTGOING, LN_LANG_PT_BR) == LN_LANG_RU;
+    assert ln_dir_target_for(LN_DIR_OUTGOING, LN_LANG_PT_BR) == LN_LANG_PT_BR;
+    assert ln_dir_source_for(LN_DIR_INCOMING, LN_LANG_EN_US) == LN_LANG_EN_US;
+    assert ln_dir_target_for(LN_DIR_INCOMING, LN_LANG_EN_US) == LN_LANG_RU;
+    assert ln_dir_source_for(LN_DIR_OUTGOING, LN_LANG_EN_US) == LN_LANG_RU;
+    assert ln_dir_target_for(LN_DIR_OUTGOING, LN_LANG_EN_US) == LN_LANG_EN_US;
+    assert ln_dir_source_for(LN_DIR_INCOMING, 7) == LN_LANG_PT_BR;
+    assert ln_dir_target_for(LN_DIR_OUTGOING, 7) == LN_LANG_PT_BR;
     assert ln_ptt_local(LN_PTT_SCOPE_WINDOW) == true;
     assert ln_ptt_local(LN_PTT_SCOPE_NONE) == false;
     assert ln_ptt_global(LN_PTT_SCOPE_GLOBAL) == true;

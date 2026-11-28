@@ -52,6 +52,31 @@ private final class CoreTestTranscriber: Transcriber {
     let line = ConversationLine(direction: .incoming, original: "Olá")
     let decoded = try JSONDecoder().decode(ConversationLine.self, from: JSONEncoder().encode(line))
     #expect(decoded.translationError == nil && decoded.original == "Olá")
+    #expect(decoded.sourceLang == .ptBR && decoded.targetLang == .ru)
+}
+
+@Test func englishLanguageContractsAndLegacyLineDecoding() throws {
+    #expect(Lang.enUS.rawValue == "en-US")
+    #expect(Lang.enUS.title == "English")
+    #expect(Lang.ptBR.shortCode == "PT-BR" && Lang.enUS.shortCode == "EN" && Lang.ru.shortCode == "RU")
+
+    #expect(Direction.incoming.source(callLang: .enUS) == .enUS)
+    #expect(Direction.incoming.target(callLang: .enUS) == .ru)
+    #expect(Direction.outgoing.source(callLang: .enUS) == .ru)
+    #expect(Direction.outgoing.target(callLang: .enUS) == .enUS)
+    // Passing .ru falls back to PT-BR call language via ln_valid_call_lang
+    #expect(Direction.incoming.source(callLang: .ru) == .ptBR)
+    #expect(Direction.outgoing.target(callLang: .ru) == .ptBR)
+
+    let enLine = ConversationLine(direction: .incoming, original: "Hello", translation: "Привет",
+                                  sourceLang: .enUS, targetLang: .ru)
+    let decodedEN = try JSONDecoder().decode(ConversationLine.self, from: JSONEncoder().encode(enLine))
+    #expect(decodedEN.sourceLang == .enUS && decodedEN.targetLang == .ru)
+
+    // Pre-0.1.18 JSON without sourceLang/targetLang falls back to direction.source/target
+    let legacyJSON = #"{"id":"00000000-0000-0000-0000-000000000001","direction":"incoming","at":0,"original":"Oi"}"#
+    let decodedLegacy = try JSONDecoder().decode(ConversationLine.self, from: Data(legacyJSON.utf8))
+    #expect(decodedLegacy.sourceLang == .ptBR && decodedLegacy.targetLang == .ru)
 }
 
 // MARK: - Deadlines (the Stop and Quit waits, 2026-10-17)

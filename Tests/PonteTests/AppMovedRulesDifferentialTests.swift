@@ -15,6 +15,8 @@ private typealias L = AppRulesLegacy
     @Test func constantsAndCodes() {
         let log = DiffLog("moved app constants and codes")
         log.check([F.directionCode(.incoming), F.directionCode(.outgoing)], [L.DIR_INCOMING, L.DIR_OUTGOING], "direction codes")
+        log.check([F.LANG_PT_BR, F.LANG_RU, F.LANG_EN_US, F.DEFAULT_CALL_LANG],
+                  [L.LANG_PT_BR, L.LANG_RU, L.LANG_EN_US, L.DEFAULT_CALL_LANG], "lang codes")
         log.check([F.DEFAULT_MODE, F.DEFAULT_PTT_KEY, F.DEFAULT_TRANSLATOR], [L.DEFAULT_MODE, L.DEFAULT_PTT_KEY, L.DEFAULT_TRANSLATOR], "defaults")
         log.check([F.DEFAULT_SPEAK_RUSSIAN, F.DEFAULT_OVERLAY_VISIBLE, F.DEFAULT_HEAR_ORIGINAL],
                   [L.DEFAULT_SPEAK_RUSSIAN, L.DEFAULT_OVERLAY_VISIBLE, L.DEFAULT_HEAR_ORIGINAL], "default flags")
@@ -108,6 +110,16 @@ private typealias L = AppRulesLegacy
             log.check([F.laneVoicePause(direction: d), F.laneEchoGuarded(direction: d), F.laneEchoSource(direction: d), F.glossarySourceIsPT(direction: d)],
                       [L.laneVoicePause(direction: d), L.laneEchoGuarded(direction: d), L.laneEchoSource(direction: d), L.glossarySourceIsPT(direction: d)],
                       "\(d)")
+        }
+        for lang: Int32 in -2...4 {
+            log.check(F.validCallLang(lang), L.validCallLang(lang), "validCallLang(\(lang))")
+        }
+        for d: Int32 in -1...3 {
+            for lang: Int32 in -2...4 {
+                log.check([F.dirSource(direction: d, callLang: lang), F.dirTarget(direction: d, callLang: lang)],
+                          [L.dirSource(direction: d, callLang: lang), L.dirTarget(direction: d, callLang: lang)],
+                          "dir(\(d), \(lang))")
+            }
         }
         for d: Int32 in -3...4 {
             for speaks in bools {

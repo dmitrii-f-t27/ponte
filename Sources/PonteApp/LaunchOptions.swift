@@ -1,4 +1,5 @@
 import Foundation
+import PonteCore
 
 /// Launch arguments for demos, screenshots and end-to-end checks without permissions or a call.
 /// Read only from the argument domain (`open Ponte.app --args -Key value`), never from the
@@ -6,9 +7,10 @@ import Foundation
 ///
 ///   -PonteIncomingFile <path>     incoming lane reads this audio file in real time instead of a process tap
 ///   -PonteOutgoingFile <path>     outgoing lane reads this file instead of the microphone
-///   -PonteOutgoingSink <path.wav> synthesized pt-BR speech goes to this WAV file instead of BlackHole
+///   -PonteOutgoingSink <path.wav> synthesized pt-BR or en-US speech goes to this WAV file instead of BlackHole
 ///   -PonteTranscriptDir <dir>     transcripts are saved here instead of ~/Documents/Ponte
 ///   -PonteAutostart YES           press «Старт» after launch
+///   -PonteCallLang pt-BR|en-US    call language for this launch
 ///   -PonteWizardStep <n>          open the setup wizard on step n (AppRules.WZ_*)
 ///   -PonteAppearance dark|light
 struct LaunchOptions {
@@ -17,6 +19,7 @@ struct LaunchOptions {
     var outgoingSink: URL?
     var transcriptDir: URL?
     var autostart = false
+    var callLanguage: Lang?
     /// AppRules.WZ_NONE unless given.
     var wizardStep = AppRules.WZ_NONE
     var appearance: String?
@@ -44,6 +47,15 @@ struct LaunchOptions {
         transcriptDir = path("PonteTranscriptDir")
         if let flag = string("PonteAutostart") {
             autostart = AppRules.isYes(utf8: Array(flag.lowercased().utf8))
+        }
+        if let lang = string("PonteCallLang") {
+            if let parsed = Lang(rawValue: lang) {
+                callLanguage = Lang(specCode: AppRules.validCallLang(parsed.specCode))
+            } else if lang.caseInsensitiveCompare("en") == .orderedSame || lang.caseInsensitiveCompare("en-us") == .orderedSame {
+                callLanguage = .enUS
+            } else if lang.caseInsensitiveCompare("pt") == .orderedSame || lang.caseInsensitiveCompare("pt-br") == .orderedSame {
+                callLanguage = .ptBR
+            }
         }
         if let step = string("PonteWizardStep"), let n = Int32(step) { wizardStep = n }
         appearance = string("PonteAppearance")

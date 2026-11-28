@@ -32,7 +32,7 @@ struct MainView: View {
         .callAnalysis()
         .navigationTitle("Ponte")
         .navigationSubtitle(model.ownVoice ? OwnVoiceBar.notice
-                            : model.isRunning ? "Идёт перевод · \(model.activeSourceName ?? "")" : "PT-BR ⇄ RU")
+                            : model.isRunning ? "Идёт перевод · \(model.activeSourceName ?? "")" : "\(model.callLanguage.shortCode) ⇄ RU")
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
             case .wizard:
@@ -99,6 +99,7 @@ private struct ControlBar: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        @Bindable var model = model
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Text("Слушать")
@@ -107,6 +108,17 @@ private struct ControlBar: View {
                     .frame(width: 280)
                     .disabled(!model.enabled(AppRules.BTN_SOURCE))
                     .accessibilityHint(model.enabled(AppRules.BTN_SOURCE) ? "Программа, в которой идёт звонок" : "Источник меняется после «Стоп»")
+                Text("Язык")
+                    .foregroundStyle(.secondary)
+                Picker("Язык звонка", selection: $model.callLanguage) {
+                    Text("PT-BR").tag(Lang.ptBR)
+                    Text("EN").tag(Lang.enUS)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(!model.enabled(AppRules.BTN_CALL_LANG))
+                .accessibilityHint(model.enabled(AppRules.BTN_CALL_LANG) ? "Язык собеседников в звонке" : "Язык меняется после «Стоп»")
                 Spacer()
                 StartStopButton()
             }
@@ -262,7 +274,7 @@ private struct IncomingColumn: View {
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
-            ColumnHeader(title: "Они → по-русски", route: "pt-BR → ru", systemImage: "person.2.wave.2.fill", tint: .blue) {
+            ColumnHeader(title: "Они → по-русски", route: "\(model.callLanguage.rawValue) → ru", systemImage: "person.2.wave.2.fill", tint: .blue) {
                 Toggle(isOn: $model.speakRussian) {
                     Label("Голос в наушники", systemImage: "headphones")
                 }
@@ -273,7 +285,9 @@ private struct IncomingColumn: View {
                 }
                 .toggleStyle(.button)
                 .disabled(!model.canMuteOriginal)
-                .accessibilityHint("Слышать голоса собеседников на португальском вместе с переводом")
+                .accessibilityHint(model.callLanguage == .enUS
+                    ? "Слышать голоса собеседников на английском вместе с переводом"
+                    : "Слышать голоса собеседников на португальском вместе с переводом")
                 Button {
                     model.replayLast(.incoming)
                 } label: {
@@ -303,8 +317,9 @@ private struct OutgoingColumn: View {
 
     var body: some View {
         @Bindable var model = model
+        let targetWord = model.callLanguage == .enUS ? "английский" : "португальский"
         VStack(spacing: 0) {
-            ColumnHeader(title: "Я → по-португальски", route: "ru → pt-BR", systemImage: "person.wave.2.fill", tint: .green) {
+            ColumnHeader(title: model.outgoingColumnTitle, route: "ru → \(model.callLanguage.rawValue)", systemImage: "person.wave.2.fill", tint: .green) {
                 Button {
                     model.replayLast(.outgoing)
                 } label: {
@@ -312,7 +327,7 @@ private struct OutgoingColumn: View {
                 }
                 .disabled(!model.enabled(AppRules.BTN_REPLAY_OUTGOING))
                 .accessibilityHint("Повторить последнюю фразу в звонок")
-                VoiceGenderSwitch(lang: .ptBR)
+                VoiceGenderSwitch(lang: model.callLanguage)
                 Spacer(minLength: 0)
             }
             Divider().padding(.horizontal, 22)
@@ -320,8 +335,8 @@ private struct OutgoingColumn: View {
                            emptyIcon: "mic",
                            emptyTitle: "Здесь будет ваш перевод",
                            emptyText: model.outgoingMode == .pushToTalk
-                               ? "Держите \(model.pttKey.short) и говорите по-русски — собеседники услышат португальский."
-                               : "Говорите по-русски — собеседники услышат португальский.",
+                               ? "Держите \(model.pttKey.short) и говорите по-русски — собеседники услышат \(targetWord)."
+                               : "Говорите по-русски — собеседники услышат \(targetWord).",
                            marker: { model.lineMarker($0) })
             OutgoingFooter()
         }
@@ -445,7 +460,7 @@ private struct TextComposer: View {
         case TextRules.NOTE_TOO_LONG:
             "Слишком длинный текст (\(draft.count) знаков): за раз — до \(TextRules.MAX_LETTERS) русских букв. Отправьте его частями."
         case TextRules.NOTE_NEEDS_START: "Нажмите «Старт» — тогда Ponte скажет этот текст в звонок."
-        case TextRules.NOTE_NO_LANE: "Канал «Я → по-португальски» не запустился — сказать текст нельзя."
+        case TextRules.NOTE_NO_LANE: "Канал «\(model.outgoingColumnTitle)» не запустился — сказать текст нельзя."
         case TextRules.NOTE_PAUSED: "Пауза голоса: перевод появится здесь, но в звонок не прозвучит."
         default: nil
         }
@@ -599,8 +614,9 @@ private struct VoiceGenderSwitch: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
-            .accessibilityHint(lang == .ptBR ? "Женский или мужской португальский голос в звонке"
-                                             : "Женский или мужской русский голос в наушниках")
+            .accessibilityHint(lang == .ru ? "Женский или мужской русский голос в наушниках"
+                                             : (lang == .enUS ? "Женский или мужской английский голос в звонке"
+                                                              : "Женский или мужской португальский голос в звонке"))
         }
     }
 }

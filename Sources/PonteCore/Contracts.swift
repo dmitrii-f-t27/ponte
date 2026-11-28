@@ -9,23 +9,44 @@ import PonteSpecs
 public enum Lang: String, Sendable, CaseIterable, Codable {
     case ru = "ru-RU"
     case ptBR = "pt-BR"
+    case enUS = "en-US"
 
     public var locale: Locale { Locale(identifier: rawValue) }
     public var language: Locale.Language { Locale.Language(identifier: rawValue) }
-    public var title: String { self == .ru ? "Русский" : "Português (Brasil)" }
+    public var title: String {
+        switch self {
+        case .ru: "Русский"
+        case .ptBR: "Português (Brasil)"
+        case .enUS: "English"
+        }
+    }
+    public var shortCode: String {
+        switch self {
+        case .ru: "RU"
+        case .ptBR: "PT-BR"
+        case .enUS: "EN"
+        }
+    }
 
     /// The spec's language code (LN_LANG_*, lane_rules.t27), and the language of a code.
     public var specCode: Int32 {
         switch self {
         case .ptBR: return LN_LANG_PT_BR
         case .ru: return LN_LANG_RU
+        case .enUS: return LN_LANG_EN_US
         }
     }
 
-    public init(specCode: Int32) { self = specCode == LN_LANG_PT_BR ? .ptBR : .ru }
+    public init(specCode: Int32) {
+        switch specCode {
+        case LN_LANG_PT_BR: self = .ptBR
+        case LN_LANG_EN_US: self = .enUS
+        default: self = .ru
+        }
+    }
 }
 
-/// incoming: call participants (pt-BR) → me (ru). outgoing: me (ru) → call (pt-BR).
+/// incoming: call participants (callLang) → me (ru). outgoing: me (ru) → call (callLang).
 /// Which language each direction hears and gives is lane_rules.t27's (ln_dir_source, ln_dir_target).
 public enum Direction: String, Sendable, CaseIterable, Codable {
     case incoming
@@ -41,6 +62,8 @@ public enum Direction: String, Sendable, CaseIterable, Codable {
 
     public var source: Lang { Lang(specCode: ln_dir_source(specCode)) }
     public var target: Lang { Lang(specCode: ln_dir_target(specCode)) }
+    public func source(callLang: Lang) -> Lang { Lang(specCode: ln_dir_source_for(specCode, callLang.specCode)) }
+    public func target(callLang: Lang) -> Lang { Lang(specCode: ln_dir_target_for(specCode, callLang.specCode)) }
 }
 
 // MARK: - Audio
@@ -255,9 +278,12 @@ public struct ConversationLine: Identifiable, Sendable, Codable {
     public var latency: TimeInterval?   // end of phrase → translation ready
     /// Why `translation` is missing (shown instead of "translating…"); nil while pending or done.
     public var translationError: String?
+    public var sourceLang: Lang
+    public var targetLang: Lang
 
     public init(id: UUID = UUID(), direction: Direction, at: Date = Date(), original: String,
-                translation: String? = nil, latency: TimeInterval? = nil, translationError: String? = nil) {
+                translation: String? = nil, latency: TimeInterval? = nil, translationError: String? = nil,
+                sourceLang: Lang? = nil, targetLang: Lang? = nil) {
         self.id = id
         self.direction = direction
         self.at = at
@@ -265,5 +291,24 @@ public struct ConversationLine: Identifiable, Sendable, Codable {
         self.translation = translation
         self.latency = latency
         self.translationError = translationError
+        self.sourceLang = sourceLang ?? direction.source
+        self.targetLang = targetLang ?? direction.target
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, direction, at, original, translation, latency, translationError, sourceLang, targetLang
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        direction = try c.decode(Direction.self, forKey: .direction)
+        at = try c.decode(Date.self, forKey: .at)
+        original = try c.decode(String.self, forKey: .original)
+        translation = try c.decodeIfPresent(String.self, forKey: .translation)
+        latency = try c.decodeIfPresent(TimeInterval.self, forKey: .latency)
+        translationError = try c.decodeIfPresent(String.self, forKey: .translationError)
+        sourceLang = try c.decodeIfPresent(Lang.self, forKey: .sourceLang) ?? direction.source
+        targetLang = try c.decodeIfPresent(Lang.self, forKey: .targetLang) ?? direction.target
     }
 }

@@ -245,10 +245,27 @@ final class AppModel {
             refreshCatalogs()
         }
     }
+    var callLanguage: Lang {
+        didSet {
+            let validated = Lang(specCode: AppRules.validCallLang(callLanguage.specCode))
+            if validated != callLanguage {
+                callLanguage = validated
+                return
+            }
+            defaults.set(callLanguage.rawValue, forKey: PrefKey.callLanguage)
+            updateClaudeGlossary()
+        }
+    }
     var voicePT: String {
         didSet {
             defaults.set(voicePT, forKey: PrefKey.voicePT)
             liveSynth?.voiceIdentifiers = voiceMap   // the next phrase already speaks with the new voice
+        }
+    }
+    var voiceEN: String {
+        didSet {
+            defaults.set(voiceEN, forKey: PrefKey.voiceEN)
+            liveSynth?.voiceIdentifiers = voiceMap
         }
     }
     /// When the owner held the talk key (the incoming lane drops his own voice coming back from the call).
@@ -257,10 +274,15 @@ final class AppModel {
     @ObservationIgnored private var liveSynth: SystemSpeechSynth?
 
     /// The female/male switch of a language's voice (voice_rules: vo_switch_gender, vo_pick_gender):
-    /// pt-BR is the voice in the call, ru the voice in the owner's headphones.
+    /// pt-BR / en-US is the voice in the call, ru the voice in the owner's headphones.
     func voiceGender(_ lang: Lang) -> Int {
         let voices = SystemSpeechSynth.voices(for: lang)
-        let stored = lang == .ptBR ? voicePT : voiceRU
+        let stored: String
+        switch lang {
+        case .ptBR: stored = voicePT
+        case .enUS: stored = voiceEN
+        case .ru: stored = voiceRU
+        }
         let id = SpeechRules.genderReadsStored(storedEmpty: stored.isEmpty) ? stored : voices.first?.id
         return SpeechRules.switchGender(voices.first(where: { $0.id == id })?.gender ?? SpeechRules.genderUnspecified)
     }
@@ -269,7 +291,11 @@ final class AppModel {
         let voices = SystemSpeechSynth.voices(for: lang)
         let index = SpeechRules.pickGender(genders: voices.map(\.gender), want: gender)
         guard index >= 0 else { return }
-        if lang == .ptBR { voicePT = voices[index].id } else { voiceRU = voices[index].id }
+        switch lang {
+        case .ptBR: voicePT = voices[index].id
+        case .enUS: voiceEN = voices[index].id
+        case .ru: voiceRU = voices[index].id
+        }
     }
 
     /// Whether a voice of this gender is installed for the language.
@@ -416,7 +442,12 @@ final class AppModel {
         micUID = storedMic
         headphonesUID = d.string(forKey: PrefKey.headphonesUID) ?? ""
         callOutputUID = d.string(forKey: PrefKey.callOutputUID) ?? ""
+        let storedCallLang = Lang(rawValue: d.string(forKey: PrefKey.callLanguage) ?? "")
+            ?? Lang(specCode: AppRules.DEFAULT_CALL_LANG)
+        callLanguage = launch.callLanguage
+            ?? Lang(specCode: AppRules.validCallLang(storedCallLang.specCode))
         voicePT = d.string(forKey: PrefKey.voicePT) ?? ""
+        voiceEN = d.string(forKey: PrefKey.voiceEN) ?? ""
         voiceRU = d.string(forKey: PrefKey.voiceRU) ?? ""
         d.removeObject(forKey: PrefKey.peerSecret)   // 0.1.12 kept the code: a code is for one call only
         speakRussian = d.object(forKey: PrefKey.speakRussian) == nil ? AppRules.DEFAULT_SPEAK_RUSSIAN
@@ -702,15 +733,18 @@ final class AppModel {
     /// replacement (GlossaryTerm.apply in the lane) runs for every engine.
     private func updateClaudeGlossary() {
         guard let claude = cachedClaude else { return }
-        for direction in Direction.allCases {
-            claude.setGlossary(GlossaryTerm.translatorGlossary(glossary, direction: direction),
-                               from: direction.source, to: direction.target)
+        for lang in [Lang.ptBR, .enUS] {
+            for direction in Direction.allCases {
+                claude.setGlossary(GlossaryTerm.translatorGlossary(glossary, direction: direction),
+                                   from: direction.source(callLang: lang), to: direction.target(callLang: lang))
+            }
         }
     }
 
     private var voiceMap: [Lang: String] {
         var map: [Lang: String] = [:]
         if !voicePT.isEmpty { map[.ptBR] = voicePT }
+        if !voiceEN.isEmpty { map[.enUS] = voiceEN }
         if !voiceRU.isEmpty { map[.ru] = voiceRU }
         return map
     }
@@ -941,6 +975,10 @@ final class AppModel {
 
     // MARK: Start / stop
 
+    var outgoingColumnTitle: String {
+        callLanguage == .enUS ? "Я → по-английски" : "Я → по-португальски"
+    }
+
     func toggleRun() {
         Task {
             switch AppRules.toggleRun(runState: runState.code) {
@@ -1025,10 +1063,12 @@ final class AppModel {
         func speaks(_ direction: Direction) -> Bool {
             AppRules.laneSpeaks(direction: AppRules.directionCode(direction), speakRussian: speakRussian)
         }
+        let activeCallLang = callLanguage
         let incoming = TranslationLane(
             direction: .incoming,
+            callLang: activeCallLang,
             source: makeIncomingSource(),
-            makeTranscriber: { AppleTranscriber(language: .ptBR) },
+            makeTranscriber: { AppleTranscriber(language: activeCallLang) },
             translator: translator,
             synth: synth,
             player: DeviceAudioPlayer(device: headphonesDevice),
@@ -1037,6 +1077,7 @@ final class AppModel {
             speechOutputEnabled: speaks(.incoming))
         let outgoing = TranslationLane(
             direction: .outgoing,
+            callLang: activeCallLang,
             source: outgoingSource,
             makeTranscriber: { AppleTranscriber(language: .ru) },
             translator: translator,
@@ -1058,7 +1099,7 @@ final class AppModel {
         var problems: [String] = []
         var translatorProblems: [String] = []
         var missingPacks: [Error] = []
-        for (lane, title) in [(incoming, "Они → по-русски"), (outgoing, "Я → по-португальски")] {
+        for (lane, title) in [(incoming, "Они → по-русски"), (outgoing, outgoingColumnTitle)] {
             do {
                 try await lane.start()
                 if lane.direction == .incoming { incomingLane = lane } else { outgoingLane = lane }
@@ -1109,8 +1150,9 @@ final class AppModel {
             banner = Banner(kind: kind, text: problems.joined(separator: "\n"),
                             action: step.map { .openWizard($0) }, actionTitle: "Открыть мастер")
         case AppRules.BAN_NO_BLACKHOLE:
+            let langWord = activeCallLang == .enUS ? "на английский" : "на португальский"
             banner = Banner(kind: kind,
-                            text: "BlackHole не найден: перевод на португальский виден здесь, но в звонок не идёт.",
+                            text: "BlackHole не найден: перевод \(langWord) виден здесь, но в звонок не идёт.",
                             action: step.map { .openWizard($0) }, actionTitle: "Как установить")
         case AppRules.BAN_SPEAKERS:
             banner = Banner(kind: kind,
@@ -1494,14 +1536,19 @@ final class AppModel {
     // MARK: Test phrase (wizard)
 
     static let testPhrase = "Olá! Aqui é o Ponte, o tradutor do Dmitrii. Vocês estão me ouvindo bem?"
+    static let testPhraseEN = "Hello! This is Ponte, Dmitrii's translator. Can you hear me clearly?"
 
-    /// Speaks a pt-BR phrase into the call output (BlackHole) or into the headphones.
+    var currentTestPhrase: String {
+        callLanguage == .enUS ? Self.testPhraseEN : Self.testPhrase
+    }
+
+    /// Speaks a test phrase in the active call language into the call output (BlackHole) or into the headphones.
     func playTestPhrase(intoCall: Bool) async throws {
         guard AppRules.testPhrasePossible(intoCall: intoCall, hasBlackHole: blackHoleDevice != nil) else {
             throw CocoaError(.featureUnsupported)
         }
         let synth = SystemSpeechSynth(voiceIdentifiers: voiceMap)
-        let buffers = try await synth.synthesize(Self.testPhrase, lang: .ptBR)
+        let buffers = try await synth.synthesize(currentTestPhrase, lang: callLanguage)
         let player = DeviceAudioPlayer(device: intoCall ? blackHoleDevice : headphonesDevice)
         await player.play(buffers)
     }

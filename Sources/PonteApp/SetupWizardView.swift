@@ -29,6 +29,32 @@ extension WizardStep {
     }
 }
 
+struct PackPair: Hashable {
+    let from: Lang
+    let to: Lang
+
+    var title: String {
+        switch (from, to) {
+        case (.ptBR, .ru): "Португальский → русский"
+        case (.ru, .ptBR): "Русский → португальский"
+        case (.enUS, .ru): "Английский → русский"
+        case (.ru, .enUS): "Русский → английский"
+        default: "\(from.title) → \(to.title)"
+        }
+    }
+
+    static let all: [PackPair] = [
+        PackPair(from: .ptBR, to: .ru),
+        PackPair(from: .ru, to: .ptBR),
+        PackPair(from: .enUS, to: .ru),
+        PackPair(from: .ru, to: .enUS),
+    ]
+
+    static func active(for callLang: Lang) -> [PackPair] {
+        [PackPair(from: callLang, to: .ru), PackPair(from: .ru, to: callLang)]
+    }
+}
+
 /// Wizard-only state: permission and download checks.
 @MainActor @Observable
 final class SetupState {
@@ -36,12 +62,12 @@ final class SetupState {
     var speech = Permissions.speech
     var capture: Check = .unknown
     var captureDetail: String?
-    var models: [Lang: Check] = [.ptBR: .unknown, .ru: .unknown]
+    var models: [Lang: Check] = [.ptBR: .unknown, .enUS: .unknown, .ru: .unknown]
     var modelErrors: [Lang: String] = [:]
-    var packs: [Direction: Check] = [.incoming: .unknown, .outgoing: .unknown]
-    var packErrors: [Direction: String] = [:]
+    var packs: [PackPair: Check] = Dictionary(uniqueKeysWithValues: PackPair.all.map { ($0, .unknown) })
+    var packErrors: [PackPair: String] = [:]
     var packConfig: TranslationSession.Configuration?
-    var packDirection: Direction?
+    var packPair: PackPair?
     var testCall: Check = .unknown
     var testHeadphones: Check = .unknown
 
@@ -97,19 +123,19 @@ final class SetupState {
 
     func refreshPacks() async {
         let availability = LanguageAvailability()
-        for direction in Direction.allCases where AppRules.packRefreshable(light: (packs[direction] ?? .unknown).light) {
-            let status = await availability.status(from: direction.source.language, to: direction.target.language)
-            packs[direction] = Check(light: AppRules.packLight(status: AppleTranslator.availabilityCode(status)))
+        for pair in PackPair.all where AppRules.packRefreshable(light: (packs[pair] ?? .unknown).light) {
+            let status = await availability.status(from: pair.from.language, to: pair.to.language)
+            packs[pair] = Check(light: AppRules.packLight(status: AppleTranslator.availabilityCode(status)))
         }
     }
 
     /// Triggers the system download sheet through `.translationTask`.
-    func downloadPack(_ direction: Direction) {
-        packs[direction] = .busy
-        packErrors[direction] = nil
-        packDirection = direction
-        let config = TranslationSession.Configuration(source: direction.source.language,
-                                                      target: direction.target.language)
+    func downloadPack(_ pair: PackPair) {
+        packs[pair] = .busy
+        packErrors[pair] = nil
+        packPair = pair
+        let config = TranslationSession.Configuration(source: pair.from.language,
+                                                      target: pair.to.language)
         if packConfig == config {
             packConfig?.invalidate()
         } else {
@@ -118,13 +144,13 @@ final class SetupState {
     }
 
     func runPackSession(_ session: TranslationSession) async {
-        guard let direction = packDirection else { return }
+        guard let pair = packPair else { return }
         do {
             try await session.prepareTranslation()
-            packs[direction] = .ok
+            packs[pair] = .ok
         } catch {
-            packs[direction] = .bad
-            packErrors[direction] = error.localizedDescription
+            packs[pair] = .bad
+            packErrors[pair] = error.localizedDescription
         }
         await refreshPacks()
     }
@@ -205,12 +231,13 @@ struct SetupWizardView: View {
     }
 
     @ViewBuilder private func stepMark(_ step: WizardStep) -> some View {
+        let activePacks = PackPair.active(for: model.callLanguage)
         let mark = AppRules.wizardStepMark(
             step: step.code,
             micGranted: state.mic.isGranted,
             speechGranted: state.speech.isGranted,
             modelsReady: Int32(state.models.values.filter { $0 == .ok }.count),
-            packsReady: Int32(state.packs.values.filter { $0 == .ok }.count),
+            packsReady: Int32(activePacks.filter { state.packs[$0] == .ok }.count),
             blackHoleFound: model.blackHoleDevice != nil,
             testPhraseOK: state.testCall == .ok)
         switch mark {
@@ -310,10 +337,15 @@ struct SetupWizardView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Распознавание работает на устройстве. Модели скачиваются один раз; если они уже есть, проверка займёт секунду.")
                 .foregroundStyle(.secondary)
-            StepRow(icon: "text.bubble", title: "Português (Brasil)", detail: state.modelErrors[.ptBR] ?? "Речь собеседников.",
+            StepRow(icon: "text.bubble", title: "Português (Brasil)", detail: state.modelErrors[.ptBR] ?? "Речь собеседников (PT-BR).",
                     check: state.models[.ptBR] ?? .unknown) {
                 Button("Скачать") { Task { await state.prepareModel(.ptBR) } }
                     .disabled(state.models[.ptBR] == .busy)
+            }
+            StepRow(icon: "text.bubble", title: "English (US)", detail: state.modelErrors[.enUS] ?? "Речь собеседников (EN).",
+                    check: state.models[.enUS] ?? .unknown) {
+                Button("Скачать") { Task { await state.prepareModel(.enUS) } }
+                    .disabled(state.models[.enUS] == .busy)
             }
             StepRow(icon: "text.bubble", title: "Русский", detail: state.modelErrors[.ru] ?? "Ваша речь.",
                     check: state.models[.ru] ?? .unknown) {
@@ -323,11 +355,12 @@ struct SetupWizardView: View {
             Button {
                 Task {
                     async let pt: Void = state.prepareModel(.ptBR)
+                    async let en: Void = state.prepareModel(.enUS)
                     async let ru: Void = state.prepareModel(.ru)
-                    _ = await (pt, ru)
+                    _ = await (pt, en, ru)
                 }
             } label: {
-                Label("Скачать обе модели", systemImage: "arrow.down.circle")
+                Label("Скачать все модели", systemImage: "arrow.down.circle")
             }
             .buttonStyle(.borderedProminent)
         }
@@ -337,13 +370,13 @@ struct SetupWizardView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Перевод Apple работает без интернета. macOS покажет окно скачивания языков — подтвердите его.")
                 .foregroundStyle(.secondary)
-            ForEach(Direction.allCases, id: \.self) { direction in
+            ForEach(PackPair.all, id: \.self) { pair in
                 StepRow(icon: "character.bubble",
-                        title: direction == .incoming ? "Португальский → русский" : "Русский → португальский",
-                        detail: state.packErrors[direction] ?? (state.packs[direction] == .ok ? "Установлен." : "Нужно скачать."),
-                        check: state.packs[direction] ?? .unknown) {
-                    Button("Скачать") { state.downloadPack(direction) }
-                        .disabled(!AppRules.packDownloadEnabled(light: (state.packs[direction] ?? .unknown).light))
+                        title: pair.title,
+                        detail: state.packErrors[pair] ?? (state.packs[pair] == .ok ? "Установлен." : "Нужно скачать."),
+                        check: state.packs[pair] ?? .unknown) {
+                    Button("Скачать") { state.downloadPack(pair) }
+                        .disabled(!AppRules.packDownloadEnabled(light: (state.packs[pair] ?? .unknown).light))
                 }
             }
             Button("Проверить снова") { Task { await state.refreshPacks() } }
@@ -443,7 +476,7 @@ struct SetupWizardView: View {
                     ProgressView().controlSize(.small)
                 }
             }
-            Text("«\(AppModel.testPhrase)»")
+            Text("«\(model.currentTestPhrase)»")
                 .font(.callout)
                 .italic()
                 .foregroundStyle(.secondary)

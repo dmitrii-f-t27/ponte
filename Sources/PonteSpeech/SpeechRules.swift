@@ -321,10 +321,12 @@ public enum SpeechRules {
     /// Language codes of segment_rules and voice_rules (the same numbers).
     public static let langPtBR = Int(SG_LANG_PT_BR)
     public static let langRu = Int(SG_LANG_RU)
+    public static let langEnUS = Int(SG_LANG_EN_US)
     public static func langCode(_ lang: Lang) -> Int {
         switch lang {
         case .ptBR: return langPtBR
         case .ru: return langRu
+        case .enUS: return langEnUS
         }
     }
 

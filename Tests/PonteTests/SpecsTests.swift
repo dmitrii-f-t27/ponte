@@ -391,14 +391,23 @@ private struct Samples {
     @Test func directionLanguagesComeFromTheSpec() {
         #expect(Direction.incoming.source == .ptBR && Direction.incoming.target == .ru)
         #expect(Direction.outgoing.source == .ru && Direction.outgoing.target == .ptBR)
+        #expect(Direction.incoming.source(callLang: .enUS) == .enUS && Direction.incoming.target(callLang: .enUS) == .ru)
+        #expect(Direction.outgoing.source(callLang: .enUS) == .ru && Direction.outgoing.target(callLang: .enUS) == .enUS)
         for d in Direction.allCases {
             #expect(d.source != d.target)
             #expect(d.source.specCode == ln_dir_source(d.specCode) && d.target.specCode == ln_dir_target(d.specCode))
+            for callLang in [Lang.ptBR, .enUS] {
+                #expect(d.source(callLang: callLang).specCode == ln_dir_source_for(d.specCode, callLang.specCode))
+                #expect(d.target(callLang: callLang).specCode == ln_dir_target_for(d.specCode, callLang.specCode))
+            }
         }
+        #expect(ln_valid_call_lang(LN_LANG_PT_BR) == LN_LANG_PT_BR)
+        #expect(ln_valid_call_lang(LN_LANG_EN_US) == LN_LANG_EN_US)
+        #expect(ln_valid_call_lang(LN_LANG_RU) == LN_LANG_PT_BR)
         #expect(Direction.incoming.specCode == LN_DIR_INCOMING && Direction.outgoing.specCode == LN_DIR_OUTGOING)
         for lang in Lang.allCases { #expect(Lang(specCode: lang.specCode) == lang) }
-        #expect(Int64(LN_LANG_PT_BR) == Int64(SG_LANG_PT_BR) && Int64(LN_LANG_RU) == Int64(SG_LANG_RU))
-        #expect(Int64(LN_LANG_PT_BR) == Int64(VO_LANG_PT_BR) && Int64(LN_LANG_RU) == Int64(VO_LANG_RU))
+        #expect(Int64(LN_LANG_PT_BR) == Int64(SG_LANG_PT_BR) && Int64(LN_LANG_RU) == Int64(SG_LANG_RU) && Int64(LN_LANG_EN_US) == Int64(SG_LANG_EN_US))
+        #expect(Int64(LN_LANG_PT_BR) == Int64(VO_LANG_PT_BR) && Int64(LN_LANG_RU) == Int64(VO_LANG_RU) && Int64(LN_LANG_EN_US) == Int64(VO_LANG_EN_US))
     }
 }
 
@@ -413,6 +422,8 @@ private struct Samples {
         #expect(ui_capture_check_light(UI_TAP_CAPTURING, true, false) == UI_LIGHT_WARN)
         #expect(!ui_wizard_show_on_launch_in_mode(false, -1, true))
         #expect(ui_button_enabled(UI_BTN_TEST_CALL, UI_RUN_IDLE, 0, 0, true, true) == false)
+        #expect(ui_button_enabled(UI_BTN_CALL_LANG, UI_RUN_IDLE, 0, 0, false, false) == true)
+        #expect(ui_button_enabled(UI_BTN_CALL_LANG, UI_RUN_RUNNING, 0, 0, true, false) == false)
         #expect(ui_audio_light(UI_RUN_RUNNING, true, 3999, -1) == UI_LIGHT_BUSY)
         #expect(ui_models_light(UI_RUN_RUNNING, true, 1, 1) == UI_LIGHT_BAD)
         #expect([-1, 0, 2000, 2001, 4000, 4001].map { ui_latency_color(Int64($0)) }
@@ -461,7 +472,7 @@ private struct Samples {
         #expect([UI_AVAIL_INSTALLED, UI_AVAIL_SUPPORTED, UI_AVAIL_UNSUPPORTED, UI_AVAIL_UNKNOWN].map(Int64.init)
                 == [CX_AVAIL_INSTALLED, CX_AVAIL_SUPPORTED, CX_AVAIL_UNSUPPORTED, CX_AVAIL_UNKNOWN].map(Int64.init))
         // SpeechRules.langCode feeds both segment_rules and voice_rules.
-        #expect([VO_LANG_PT_BR, VO_LANG_RU] == [SG_LANG_PT_BR, SG_LANG_RU])
+        #expect([VO_LANG_PT_BR, VO_LANG_RU, VO_LANG_EN_US] == [SG_LANG_PT_BR, SG_LANG_RU, SG_LANG_EN_US])
         // AVAudioConverterInputStatus for both converters.
         #expect([AU_INPUT_HAVE_DATA, AU_INPUT_NO_DATA_NOW, AU_INPUT_END_OF_STREAM].map(Int.init)
                 == [AVAudioConverterInputStatus.haveData, .noDataNow, .endOfStream].map(\.rawValue))

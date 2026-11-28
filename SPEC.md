@@ -136,6 +136,16 @@ C через `t27c gen-c`. Swift собирает факты, спрашивае
 `restartDelayMs`). Голоса и скорость синтеза хранятся под его lock. Downmix в HAL-колбэках (звук приложений
 и микрофон) не выделяет память: копирует через буфер, созданный до запуска колбэка (`AudioRules.DownmixScratch`).
 
+0.1.18 (2026-11-28): перевод звонков на английском языке (`EN ⇄ RU` наравне с `PT-BR ⇄ RU`) и сборка `.dmg` без
+предупреждения Gatekeeper на контейнере образа. В `segment_rules.t27` добавлен `SG_LANG_EN_US` (`en-US` через
+`SpeechTranscriber`), в `voice_rules.t27` и `Specs/tables/ponte_tables.py` — `VO_LANG_EN_US` с приоритетными голосами
+`Samantha`/`Evan`/`Alex`, в `lane_rules.t27` — `ln_dir_source_for`/`ln_dir_target_for` (`LN_LANG_EN_US`), в
+`ui_rules.t27` — `UI_BTN_CALL_LANG`. В интерфейсе и конвейере добавлены переключатель языка звонка `PT-BR | EN`,
+проверка модели `en-US` и языковых пар `EN ⇄ RU` в мастере настройки, выбор голоса `en-US` и тестовая фраза в
+настройках, а также поддержка `en-US` в `TranslationLane`, `ClaudeTranslator`, `CallAnalyst`, `TranscriptExporter` и
+`SpeechProbe`. Скрипт `scripts/make-dmg.sh` собирает неподписанный контейнер `.dmg` с ad-hoc подписанным `Ponte.app`,
+симлинком `Applications` и памяткой `КАК УСТАНОВИТЬ.txt`.
+
 Swift-фасады: в каждом модуле один файл правил (`PonteAudio/AudioRules.swift`, `PonteSpeech/SpeechRules.swift`,
 `PonteApp/AppRules.swift`). Пока C не готов, фасад содержит чистый Swift. При сведении тела фасадов
 заменяются вызовами C из `PonteSpecs`, а Swift-версии уходят в тесты как оракул для сравнительных тестов (как в DiskBloom).

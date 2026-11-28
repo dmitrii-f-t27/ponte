@@ -45,6 +45,7 @@ pub const UI_BTN_TALK_PAD : i32 = 8;
 pub const UI_BTN_TEST_CALL : i32 = 9;
 pub const UI_BTN_TEST_HEADPHONES : i32 = 10;
 pub const UI_BTN_VOICE_TOGGLE : i32 = 11;
+pub const UI_BTN_CALL_LANG : i32 = 12;
 
 ; --- Status lights (LIGHT_*) ------------------------------------------------------------------------------------
 pub const UI_LIGHT_UNKNOWN : i32 = 0;
@@ -191,7 +192,7 @@ pub fn ui_autosave_on_stop(lines: i32) -> bool {
 pub fn ui_button_enabled(button: i32, run_state: i32, incoming_lines: i32, outgoing_lines: i32, has_blackhole: bool, busy: bool) -> bool {
     var running: bool = run_state == UI_RUN_RUNNING;
     if (button == UI_BTN_START_STOP) { return run_state == UI_RUN_IDLE or running; }
-    if (button == UI_BTN_SOURCE) { return run_state == UI_RUN_IDLE; }
+    if (button == UI_BTN_SOURCE or button == UI_BTN_CALL_LANG) { return run_state == UI_RUN_IDLE; }
     if (button == UI_BTN_REPLAY_INCOMING) { return running and incoming_lines > 0; }
     if (button == UI_BTN_REPLAY_OUTGOING) { return running and outgoing_lines > 0; }
     if (button == UI_BTN_SAVE_TRANSCRIPT) { return incoming_lines + outgoing_lines > 0; }
@@ -879,6 +880,10 @@ test ui_run_and_buttons {
     assert ui_button_enabled(UI_BTN_START_STOP, UI_RUN_STOPPING, 0, 0, true, false) == false;
     assert ui_button_enabled(UI_BTN_SOURCE, UI_RUN_IDLE, 0, 0, true, false) == true;
     assert ui_button_enabled(UI_BTN_SOURCE, UI_RUN_RUNNING, 0, 0, true, false) == false;
+    assert ui_button_enabled(UI_BTN_CALL_LANG, UI_RUN_IDLE, 0, 0, true, false) == true;
+    assert ui_button_enabled(UI_BTN_CALL_LANG, UI_RUN_RUNNING, 0, 0, true, false) == false;
+    assert ui_button_enabled(UI_BTN_CALL_LANG, UI_RUN_STARTING, 0, 0, true, false) == false;
+    assert ui_button_enabled(UI_BTN_CALL_LANG, UI_RUN_STOPPING, 0, 0, true, false) == false;
     assert ui_button_enabled(UI_BTN_REPLAY_INCOMING, UI_RUN_RUNNING, 0, 0, true, false) == false;
     assert ui_button_enabled(UI_BTN_REPLAY_INCOMING, UI_RUN_RUNNING, 1, 0, true, false) == true;
     assert ui_button_enabled(UI_BTN_REPLAY_INCOMING, UI_RUN_IDLE, 1, 0, true, false) == false;
@@ -900,12 +905,12 @@ test ui_run_and_buttons {
     // Every button and run state: replay and the talk pad need a running Ponte.
     var b: i32 = 0;
     var bad: u32 = 0;
-    while (b <= 12) {
+    while (b <= 13) {
         var r: i32 = 0;
         while (r < 4) {
             var on: bool = ui_button_enabled(b, r, 1, 1, true, false);
             if ((b == UI_BTN_REPLAY_INCOMING or b == UI_BTN_REPLAY_OUTGOING or b == UI_BTN_TALK_PAD) and on and r != UI_RUN_RUNNING) { bad = bad + 1; }
-            if ((b < UI_BTN_START_STOP or b > UI_BTN_VOICE_TOGGLE) and on) { bad = bad + 1; }
+            if ((b < UI_BTN_START_STOP or b > UI_BTN_CALL_LANG) and on) { bad = bad + 1; }
             r = r + 1;
         }
         b = b + 1;

@@ -43,6 +43,7 @@
 #define UI_BTN_TEST_CALL 9
 #define UI_BTN_TEST_HEADPHONES 10
 #define UI_BTN_VOICE_TOGGLE 11
+#define UI_BTN_CALL_LANG 12
 #define UI_LIGHT_UNKNOWN 0
 #define UI_LIGHT_OK 1
 #define UI_LIGHT_BAD 2
@@ -331,7 +332,7 @@ bool ui_button_enabled(int32_t button, int32_t run_state, int32_t incoming_lines
     if ((button == UI_BTN_START_STOP)) {
         return ((run_state == UI_RUN_IDLE) || running);
     }
-    if ((button == UI_BTN_SOURCE)) {
+    if (((button == UI_BTN_SOURCE) || (button == UI_BTN_CALL_LANG))) {
         return (run_state == UI_RUN_IDLE);
     }
     if ((button == UI_BTN_REPLAY_INCOMING)) {
@@ -1014,6 +1015,10 @@ void test_ui_run_and_buttons(void) {
     assert((ui_button_enabled(UI_BTN_START_STOP, UI_RUN_STOPPING, 0, 0, true, false) == false));
     assert((ui_button_enabled(UI_BTN_SOURCE, UI_RUN_IDLE, 0, 0, true, false) == true));
     assert((ui_button_enabled(UI_BTN_SOURCE, UI_RUN_RUNNING, 0, 0, true, false) == false));
+    assert((ui_button_enabled(UI_BTN_CALL_LANG, UI_RUN_IDLE, 0, 0, true, false) == true));
+    assert((ui_button_enabled(UI_BTN_CALL_LANG, UI_RUN_RUNNING, 0, 0, true, false) == false));
+    assert((ui_button_enabled(UI_BTN_CALL_LANG, UI_RUN_STARTING, 0, 0, true, false) == false));
+    assert((ui_button_enabled(UI_BTN_CALL_LANG, UI_RUN_STOPPING, 0, 0, true, false) == false));
     assert((ui_button_enabled(UI_BTN_REPLAY_INCOMING, UI_RUN_RUNNING, 0, 0, true, false) == false));
     assert((ui_button_enabled(UI_BTN_REPLAY_INCOMING, UI_RUN_RUNNING, 1, 0, true, false) == true));
     assert((ui_button_enabled(UI_BTN_REPLAY_INCOMING, UI_RUN_IDLE, 1, 0, true, false) == false));
@@ -1034,14 +1039,14 @@ void test_ui_run_and_buttons(void) {
     assert((ui_button_enabled(0, UI_RUN_RUNNING, 0, 0, true, false) == false));
     int32_t b = 0;
     uint32_t bad = 0;
-    while ((b <= 12)) {
+    while ((b <= 13)) {
         int32_t r = 0;
         while ((r < 4)) {
             bool on = ui_button_enabled(b, r, 1, 1, true, false);
             if ((((((b == UI_BTN_REPLAY_INCOMING) || (b == UI_BTN_REPLAY_OUTGOING)) || (b == UI_BTN_TALK_PAD)) && on) && (r != UI_RUN_RUNNING))) {
                 bad = (bad + 1);
             }
-            if ((((b < UI_BTN_START_STOP) || (b > UI_BTN_VOICE_TOGGLE)) && on)) {
+            if ((((b < UI_BTN_START_STOP) || (b > UI_BTN_CALL_LANG)) && on)) {
                 bad = (bad + 1);
             }
             r = (r + 1);

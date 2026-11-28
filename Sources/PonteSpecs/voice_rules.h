@@ -37,8 +37,10 @@
 #define VO_RATE_MILLI_MAX 1000
 #define VO_ROW_FIRST_PREFERRED_PT 2
 #define VO_ROW_FIRST_PREFERRED_RU 5
+#define VO_ROW_FIRST_PREFERRED_EN 8
 #define VO_PREFERRED_PT_COUNT 3
 #define VO_PREFERRED_RU_COUNT 3
+#define VO_PREFERRED_EN_COUNT 3
 #define VO_ROW_ELOQUENCE 0
 #define VO_ROW_LEGACY 1
 #define VO_ROW_PREFERRED_PT_0 2
@@ -47,10 +49,13 @@
 #define VO_ROW_PREFERRED_RU_0 5
 #define VO_ROW_PREFERRED_RU_1 6
 #define VO_ROW_PREFERRED_RU_2 7
-#define VO_ROW_COUNT 8
-static const uint8_t VO_ROW_TEXT[71] = { 46, 101, 108, 111, 113, 117, 101, 110, 99, 101, 46, 46, 115, 112, 101, 101, 99, 104, 46, 115, 121, 110, 116, 104, 101, 115, 105, 115, 46, 118, 111, 105, 99, 101, 46, 76, 117, 99, 105, 97, 110, 97, 70, 101, 108, 105, 112, 101, 70, 101, 114, 110, 97, 110, 100, 97, 77, 105, 108, 101, 110, 97, 89, 117, 114, 105, 75, 97, 116, 121, 97 };
-static const uint32_t VO_ROW_OFFSETS[8] = { 0, 11, 35, 42, 48, 56, 62, 66 };
-static const uint32_t VO_ROW_LENGTHS[8] = { 11, 24, 7, 6, 8, 6, 4, 5 };
+#define VO_ROW_PREFERRED_EN_0 8
+#define VO_ROW_PREFERRED_EN_1 9
+#define VO_ROW_PREFERRED_EN_2 10
+#define VO_ROW_COUNT 11
+static const uint8_t VO_ROW_TEXT[87] = { 46, 101, 108, 111, 113, 117, 101, 110, 99, 101, 46, 46, 115, 112, 101, 101, 99, 104, 46, 115, 121, 110, 116, 104, 101, 115, 105, 115, 46, 118, 111, 105, 99, 101, 46, 76, 117, 99, 105, 97, 110, 97, 70, 101, 108, 105, 112, 101, 70, 101, 114, 110, 97, 110, 100, 97, 77, 105, 108, 101, 110, 97, 89, 117, 114, 105, 75, 97, 116, 121, 97, 83, 97, 109, 97, 110, 116, 104, 97, 69, 118, 97, 110, 65, 108, 101, 120 };
+static const uint32_t VO_ROW_OFFSETS[11] = { 0, 11, 35, 42, 48, 56, 62, 66, 71, 79, 83 };
+static const uint32_t VO_ROW_LENGTHS[11] = { 11, 24, 7, 6, 8, 6, 4, 5, 8, 4, 4 };
 #define VO_FX_EDDY 0
 #define VO_FX_BELLS 1
 #define VO_FX_LUCIANA 2
@@ -61,6 +66,7 @@ static const uint32_t VO_FX_OFFSETS[4] = { 0, 30, 68, 105 };
 static const uint32_t VO_FX_LENGTHS[4] = { 30, 38, 37, 0 };
 #define VO_LANG_PT_BR 0
 #define VO_LANG_RU 1
+#define VO_LANG_EN_US 2
 #define VO_SOURCE_SAVED 0
 #define VO_SOURCE_BEST 1
 #define VO_SOURCE_LANGUAGE 2
@@ -195,6 +201,9 @@ int64_t vo_preferred_count(int64_t language) {
     if ((language == VO_LANG_RU)) {
         return VO_PREFERRED_RU_COUNT;
     }
+    if ((language == VO_LANG_EN_US)) {
+        return VO_PREFERRED_EN_COUNT;
+    }
     return 0;
 }
 
@@ -205,6 +214,9 @@ int64_t vo_preferred_name(int64_t language, int64_t index, uint8_t out[static 10
     int64_t row = (VO_ROW_FIRST_PREFERRED_PT + index);
     if ((language == VO_LANG_RU)) {
         row = (VO_ROW_FIRST_PREFERRED_RU + index);
+    }
+    if ((language == VO_LANG_EN_US)) {
+        row = (VO_ROW_FIRST_PREFERRED_EN + index);
     }
     int64_t off = VO_ROW_OFFSETS[row];
     int64_t n = VO_ROW_LENGTHS[row];
@@ -404,11 +416,15 @@ void test_vo_moved_rules(void) {
     uint8_t out[1024] = { [0 ... (1024) - 1] = 0 };
     assert((vo_preferred_count(VO_LANG_PT_BR) == 3));
     assert((vo_preferred_count(VO_LANG_RU) == 3));
+    assert((vo_preferred_count(VO_LANG_EN_US) == 3));
     assert((vo_preferred_count(7) == 0));
     assert((vo_preferred_name(VO_LANG_PT_BR, 0, out) == 7));
     assert((out[0] == 76));
     assert((vo_preferred_name(VO_LANG_RU, 0, out) == 6));
     assert((out[0] == 77));
+    assert((vo_preferred_name(VO_LANG_EN_US, 0, out) == 8));
+    assert((out[0] == 83));
+    assert((vo_preferred_name(VO_LANG_EN_US, 3, out) == 0));
     assert((vo_preferred_name(VO_LANG_RU, 3, out) == 0));
     assert((vo_preferred_name(VO_LANG_PT_BR, -1, out) == 0));
     assert((vo_voice_before(2, 1, 1, 1) == true));

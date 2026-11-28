@@ -19,20 +19,25 @@ public struct AnalysisLine: Sendable, Equatable, Identifiable {
     public let translation: String?
     /// The translation failed (the line is final without one).
     public let hasError: Bool
+    public let sourceLang: Lang
+    public let targetLang: Lang
 
     public init(id: UUID = UUID(), at: Date, direction: Direction, original: String, translation: String? = nil,
-                hasError: Bool = false) {
+                hasError: Bool = false, sourceLang: Lang? = nil, targetLang: Lang? = nil) {
         self.id = id
         self.at = at
         self.direction = direction
         self.original = original
         self.translation = translation
         self.hasError = hasError
+        self.sourceLang = sourceLang ?? direction.source
+        self.targetLang = targetLang ?? direction.target
     }
 
     public init(_ line: ConversationLine) {
         self.init(id: line.id, at: line.at, direction: line.direction, original: line.original,
-                  translation: line.translation, hasError: line.translationError != nil)
+                  translation: line.translation, hasError: line.translationError != nil,
+                  sourceLang: line.sourceLang, targetLang: line.targetLang)
     }
 
     /// AnalysisRules.speakerThem («Собеседник») or speakerMe («Я»).
@@ -382,8 +387,8 @@ public struct ChatCompletionsClient: Sendable {
 public enum CallAnalysisPrompts {
     public static let system = """
         Ты — ассистент, который разбирает деловой звонок по стенограмме.
-        Участники: «Я» — владелец, он говорит по-русски; «Собеседник» — другая сторона звонка, говорит на бразильском \
-        португальском (собеседников может быть несколько, стенограмма их не различает).
+        Участники: «Я» — владелец, он говорит по-русски; «Собеседник» — другая сторона звонка, говорит на португальском \
+        или английском (язык указан в реплике). Собеседников может быть несколько, стенограмма их не различает.
         Каждая реплика дана в оригинале и в машинном переводе. Распознавание речи и перевод могут ошибаться: если \
         оригинал и перевод расходятся, опирайся на оригинал.
         Правила:
@@ -496,9 +501,9 @@ public enum CallAnalysisPrompts {
     public static func formatLine(_ line: AnalysisLine, timeZone: TimeZone = .current) -> String {
         let time = formatter("HH:mm:ss", timeZone).string(from: line.at)
         let original = line.original.trimmingCharacters(in: .whitespacesAndNewlines)
-        var text = "[\(time)] \(line.speakerName) (\(line.direction.source.rawValue)): \(original)"
+        var text = "[\(time)] \(line.speakerName) (\(line.sourceLang.rawValue)): \(original)"
         if let translation = line.translation?.trimmingCharacters(in: .whitespacesAndNewlines), !translation.isEmpty {
-            text += "\n    перевод (\(line.direction.target.rawValue)): \(translation)"
+            text += "\n    перевод (\(line.targetLang.rawValue)): \(translation)"
         } else {
             text += "\n    перевод: нет"
         }
