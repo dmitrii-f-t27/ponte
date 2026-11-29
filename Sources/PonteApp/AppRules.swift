@@ -916,4 +916,66 @@ enum AppRules {
     }
     static func nextAttempt(_ attempt: Int32) -> Int32 { tr_next_attempt(attempt) }
     static func attemptAllowed(_ attempt: Int32) -> Bool { tr_attempt_allowed(attempt) }
+
+    // MARK: - Zen design & theme rules (t27os)
+
+    static let THEME_DARK: Int32 = UI_THEME_DARK
+    static let THEME_LIGHT: Int32 = UI_THEME_LIGHT
+    static let THEME_SYSTEM: Int32 = UI_THEME_SYSTEM
+    static let THEME_NONE: Int32 = UI_THEME_NONE
+    static let DEFAULT_THEME: Int32 = UI_DEFAULT_THEME
+
+    static let ICON_MOON: Int32 = UI_ICON_MOON
+    static let ICON_SUN: Int32 = UI_ICON_SUN
+    static let ICON_AUTO: Int32 = UI_ICON_AUTO
+
+    static let ROLE_BG: Int32 = UI_ROLE_BG
+    static let ROLE_BACK_TOP: Int32 = UI_ROLE_BACK_TOP
+    static let ROLE_BACK_BOT: Int32 = UI_ROLE_BACK_BOT
+    static let ROLE_TEXT: Int32 = UI_ROLE_TEXT
+    static let ROLE_DESC: Int32 = UI_ROLE_DESC
+    static let ROLE_MUTED: Int32 = UI_ROLE_MUTED
+    static let ROLE_ACCENT: Int32 = UI_ROLE_ACCENT
+    static let ROLE_ACCENT_DARK: Int32 = UI_ROLE_ACCENT_DARK
+    static let ROLE_ACCENT_INK: Int32 = UI_ROLE_ACCENT_INK
+    static let ROLE_GOLD: Int32 = UI_ROLE_GOLD
+    static let ROLE_DANGER: Int32 = UI_ROLE_DANGER
+    static let ROLE_BORDER: Int32 = UI_ROLE_BORDER
+    static let ROLE_CARD_BORDER: Int32 = UI_ROLE_CARD_BORDER
+    static let ROLE_COUNT: Int32 = UI_ROLE_COUNT
+    static let ERROR_RGB: Int64 = Int64(UI_ERROR_RGB)
+
+    static let ALPHA_WINDOW_TINT: Int32 = UI_ALPHA_WINDOW_TINT
+    static let ALPHA_HEADER_FILL: Int32 = UI_ALPHA_HEADER_FILL
+    static let ALPHA_PANE_REST: Int32 = UI_ALPHA_PANE_REST
+    static let ALPHA_PANE_HOT: Int32 = UI_ALPHA_PANE_HOT
+    static let ALPHA_LINE: Int32 = UI_ALPHA_LINE
+    static let ALPHA_RIM: Int32 = UI_ALPHA_RIM
+    static let ALPHA_COUNT: Int32 = UI_ALPHA_COUNT
+
+    static let ZEN_SPACE_1: Int32 = UI_ZEN_SPACE_1
+    static let ZEN_SPACE_2: Int32 = UI_ZEN_SPACE_2
+    static let ZEN_SPACE_3: Int32 = UI_ZEN_SPACE_3
+    static let ZEN_SPACE_4: Int32 = UI_ZEN_SPACE_4
+    static let ZEN_SPACE_5: Int32 = UI_ZEN_SPACE_5
+    static let ZEN_RADIUS_CONTROL: Int32 = UI_ZEN_RADIUS_CONTROL
+    static let ZEN_RADIUS_CARD: Int32 = UI_ZEN_RADIUS_CARD
+    static let ZEN_RADIUS_TILE: Int32 = UI_ZEN_RADIUS_TILE
+    static let ZEN_RADIUS_OVERLAY: Int32 = UI_ZEN_RADIUS_OVERLAY
+
+    static func validThemePref(_ pref: Int32) -> Int32 { Int32(ui_valid_theme_pref(Int64(pref))) }
+    static func resolvedTheme(pref: Int32, systemDark: Bool, launchOverride: Int32) -> Int32 {
+        Int32(ui_resolved_theme(Int64(pref), systemDark, Int64(launchOverride)))
+    }
+    static func nextThemePref(pref: Int32, resolvedTheme: Int32) -> Int32 {
+        Int32(ui_next_theme_pref(Int64(pref), Int64(resolvedTheme)))
+    }
+    static func themePillIcon(pref: Int32, resolvedTheme: Int32) -> Int32 {
+        Int32(ui_theme_pill_icon(Int64(pref), Int64(resolvedTheme)))
+    }
+    static func themeRGB(theme: Int32, role: Int32) -> Int64 { ui_theme_rgb(Int64(theme), Int64(role)) }
+    static func themeAlphaPermille(theme: Int32, alphaRole: Int32, reduceTransparency: Bool, increaseContrast: Bool) -> Int32 {
+        Int32(ui_theme_alpha_permille(Int64(theme), Int64(alphaRole), reduceTransparency, increaseContrast))
+    }
+    static func luma(rgb: Int64) -> Int64 { ui_luma(rgb) }
 }

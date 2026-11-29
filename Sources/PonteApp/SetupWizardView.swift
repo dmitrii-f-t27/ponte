@@ -221,24 +221,28 @@ struct SetupWizardView: View {
 
     var body: some View {
         @Bindable var model = model
+        let palette = model.zenPalette
         HStack(spacing: 0) {
-            sidebar
-            Divider()
+            sidebar(palette: palette)
+            ZenHairline(axis: .vertical)
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
                         Label(model.wizardStep.title, systemImage: model.wizardStep.systemImage)
                             .font(.title.weight(.semibold))
+                            .foregroundStyle(palette.text)
                         content(for: model.wizardStep)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(28)
                 }
-                Divider()
+                ZenHairline(axis: .horizontal)
                 footer
             }
         }
         .frame(width: 840, height: 620)
+        .background(ZenWindowBackground().ignoresSafeArea())
+        .zenTheme(palette)
         .translationTask(state.packConfig) { session in
             await state.runPackSession(session)
             await model.refreshPackAvailabilityOnly()
@@ -255,33 +259,38 @@ struct SetupWizardView: View {
 
     // MARK: Layout
 
-    private var sidebar: some View {
+    private func sidebar(palette: ZenPalette) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 Image(systemName: "arrow.left.arrow.right.circle.fill")
                     .font(.title)
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(palette.accent)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("Ponte").font(.headline)
-                    Text("Первый запуск").font(.caption).foregroundStyle(.secondary)
+                    Text("Ponte").font(.headline).foregroundStyle(palette.text)
+                    Text("Первый запуск").font(.caption).foregroundStyle(palette.desc)
                 }
             }
             .padding(.bottom, 16)
             ForEach(WizardStep.allCases) { step in
+                let active = model.wizardStep == step
                 Button {
                     model.wizardStep = step
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: step.systemImage)
                             .frame(width: 20)
+                            .foregroundStyle(active ? palette.accent : palette.desc)
                         Text(step.title)
+                            .foregroundStyle(active ? palette.text : palette.desc)
                         Spacer()
-                        stepMark(step)
+                        stepMark(step, palette: palette)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(model.wizardStep == step ? Color.accentColor.opacity(0.15) : .clear))
+                    .background(RoundedRectangle(cornerRadius: CGFloat(AppRules.ZEN_RADIUS_CONTROL), style: .continuous)
+                        .fill(active ? palette.accent.opacity(0.16) : .clear))
+                    .overlay(RoundedRectangle(cornerRadius: CGFloat(AppRules.ZEN_RADIUS_CONTROL), style: .continuous)
+                        .strokeBorder(active && palette.increaseContrast ? palette.rim : .clear, lineWidth: 1))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -290,10 +299,10 @@ struct SetupWizardView: View {
         }
         .padding(18)
         .frame(width: 230)
-        .background(Color.primary.opacity(0.03))
+        .background(palette.paneRest)
     }
 
-    @ViewBuilder private func stepMark(_ step: WizardStep) -> some View {
+    @ViewBuilder private func stepMark(_ step: WizardStep, palette: ZenPalette) -> some View {
         let activePacks = PackPair.active(for: model.callLanguage)
         let mark = AppRules.wizardStepMark(
             step: step.code,
@@ -304,8 +313,8 @@ struct SetupWizardView: View {
             blackHoleFound: model.blackHoleDevice != nil,
             testPhraseOK: state.testCall == .ok)
         switch mark {
-        case AppRules.MARK_DONE: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-        case AppRules.MARK_WARN: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+        case AppRules.MARK_DONE: Image(systemName: "checkmark.circle.fill").foregroundStyle(palette.accent)
+        case AppRules.MARK_WARN: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(palette.gold)
         default: EmptyView()
         }
     }
@@ -313,19 +322,21 @@ struct SetupWizardView: View {
     private var footer: some View {
         HStack {
             Button("Закрыть") { close(finished: false) }
+                .buttonStyle(ZenGhostButtonStyle())
                 .keyboardShortcut(.cancelAction)
             Spacer()
             if let previous = WizardStep(code: AppRules.wizardPrevious(step: model.wizardStep.code)) {
                 Button("Назад") { model.wizardStep = previous }
+                    .buttonStyle(ZenGhostButtonStyle())
             }
             if let next = WizardStep(code: AppRules.wizardNext(step: model.wizardStep.code)) {
                 Button("Далее") { model.wizardStep = next }
+                    .buttonStyle(ZenActionButtonStyle())
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
             } else {
                 Button("Начать работу") { close(finished: true) }
+                    .buttonStyle(ZenActionButtonStyle())
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
             }
         }
         .padding(.horizontal, 20)
@@ -353,7 +364,7 @@ struct SetupWizardView: View {
     private var permissions: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("macOS спросит каждое разрешение один раз. Если окно не появилось — откройте Системные настройки.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(model.zenPalette.desc)
             StepRow(icon: "mic", title: "Микрофон", detail: "Слушать вашу русскую речь.",
                     check: check(state.mic)) {
                 switch AppRules.permissionAction(state: state.mic.code) {
@@ -402,7 +413,7 @@ struct SetupWizardView: View {
     private var models: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Распознавание работает на устройстве. Модели скачиваются один раз; если они уже есть, проверка займёт секунду.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(model.zenPalette.desc)
             StepRow(icon: "text.bubble", title: "Português (Brasil)", detail: state.modelErrors[.ptBR] ?? "Речь собеседников (PT-BR).",
                     check: state.models[.ptBR] ?? .unknown) {
                 Button("Скачать") { Task { await state.prepareModel(.ptBR) } }
@@ -428,34 +439,35 @@ struct SetupWizardView: View {
             } label: {
                 Label("Скачать все модели", systemImage: "arrow.down.circle")
             }
-            .buttonStyle(.borderedProminent)
-            Divider()
+            .buttonStyle(ZenActionButtonStyle())
+            ZenHairline(axis: .horizontal)
             HStack(spacing: 12) {
                 Image(systemName: "waveform.and.mic")
                     .font(.title3)
                     .frame(width: 28)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(model.zenPalette.desc)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Нейроголоса Supertonic 3 (EN, RU, PT-BR · 44 кГц)")
                         .font(.callout.weight(.medium))
                     if model.neuralVoicesReady {
                         Text("Установлены — естественная озвучка в звонке и наушниках.")
                             .font(.caption)
-                            .foregroundStyle(.green)
+                            .foregroundStyle(model.zenPalette.accent)
                     } else if model.neuralVoicesDownloading {
                         ProgressView(value: model.neuralVoicesProgress)
                         Text("Загрузка в фоне: \(Int((model.neuralVoicesProgress * 100).rounded())) % (пока используется системный голос).")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(model.zenPalette.desc)
                     } else {
                         Text(model.neuralVoicesError ?? "Скачиваются автоматически (~123 МБ) и улучшают качество озвучки.")
                             .font(.caption)
-                            .foregroundStyle(model.neuralVoicesError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                            .foregroundStyle(model.neuralVoicesError == nil ? model.zenPalette.desc : model.zenPalette.gold)
                     }
                 }
                 Spacer()
                 if !model.neuralVoicesReady && !model.neuralVoicesDownloading && model.neuralRuntimeAvailable {
                     Button("Скачать") { Task { await model.downloadNeuralVoices() } }
+                        .buttonStyle(ZenGhostButtonStyle())
                 }
             }
         }
@@ -477,7 +489,7 @@ struct SetupWizardView: View {
     private var packs: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Перевод Apple работает без интернета. macOS покажет окно скачивания языков — подтвердите его.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(model.zenPalette.desc)
             ForEach(PackPair.all, id: \.self) { pair in
                 StepRow(icon: "character.bubble",
                         title: pair.title,
@@ -500,7 +512,7 @@ struct SetupWizardView: View {
                     } label: {
                         Label("Скачать недостающие пакеты", systemImage: "arrow.down.circle")
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(ZenActionButtonStyle())
                     .disabled(state.packPair != nil)
                 }
                 Button("Проверить снова") {
@@ -509,6 +521,7 @@ struct SetupWizardView: View {
                         await model.refreshPackAvailabilityOnly()
                     }
                 }
+                .buttonStyle(ZenGhostButtonStyle())
             }
         }
         .onAppear {
@@ -521,60 +534,63 @@ struct SetupWizardView: View {
     }
 
     private var blackHole: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let palette = model.zenPalette
+        return VStack(alignment: .leading, spacing: 14) {
             Text("BlackHole — бесплатный виртуальный микрофон. Ponte отправляет в него перевод вашей речи, а звонилка берёт его как микрофон.")
                 .fixedSize(horizontal: false, vertical: true)
             switch model.blackHoleState {
             case AppRules.BH_READY:
                 Label("Найден: \(model.blackHoleDevice?.name ?? "BlackHole")", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(palette.accent)
                     .font(.headline)
             case AppRules.BH_NEEDS_RELOAD:
                 Label("Установлен — нужно перезапустить звук macOS", systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(palette.gold)
                     .font(.headline)
                 Text("macOS загружает новые аудиодрайверы только при запуске звуковой службы — ожидание минуты не поможет. Перезапуск займёт ~1 с (звук на мгновение прервётся).")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.desc)
                     .fixedSize(horizontal: false, vertical: true)
                 BlackHoleActionButton()
                 Text("Или вручную в Терминале:")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.desc)
                 CommandBox(command: BlackHoleCheck.reloadCommand)
                 Text("Либо перезагрузите Мак.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.desc)
             default:
                 Label("Не установлен", systemImage: "xmark.circle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.danger)
                     .font(.headline)
                 BlackHoleActionButton()
                 Text("Скачает официальный подписанный драйвер BlackHole 2ch и запросит пароль администратора macOS — Терминал и Homebrew не нужны.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.desc)
                     .fixedSize(horizontal: false, vertical: true)
                 Text("Или вручную в Терминале (через Homebrew):")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.desc)
                 CommandBox(command: BlackHoleCheck.installCommand)
                 Text("Нужен Homebrew (brew.sh). Команда установит BlackHole и сразу перезапустит звуковую службу macOS без перезагрузки Мака.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.desc)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Button("Проверить снова") { model.refreshCatalogs() }
+                .buttonStyle(ZenGhostButtonStyle())
         }
     }
 
     private var callApps: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let palette = model.zenPalette
+        return VStack(alignment: .leading, spacing: 14) {
             Text("В каждой звонилке один раз выберите **Микрофон — BlackHole 2ch**, **Динамик — ваши наушники**. Тогда собеседники слышат перевод, а вы — их.")
                 .fixedSize(horizontal: false, vertical: true)
             if model.speakerWarning {
                 Label("Сейчас звук идёт в динамики Мака (\(model.listeningDevice?.name ?? "")). Микрофон услышит собеседников — наденьте наушники.",
                       systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(palette.gold)
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -594,15 +610,15 @@ struct SetupWizardView: View {
                 AppInstruction(name: "FaceTime, Teams", bundleID: "com.apple.FaceTime",
                                text: "FaceTime: меню «Видео» → Микрофон — BlackHole 2ch. Teams: Настройки → Устройства.")
             }
-            Divider()
+            ZenHairline(axis: .horizontal)
             Text("Проверка: скажите тестовую фразу в BlackHole. Попросите собеседника или сделайте тестовый звонок в Zoom (Настройки → Звук → «Проверить микрофон»).")
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.desc)
                 .fixedSize(horizontal: false, vertical: true)
             if model.blackHoleDevice == nil {
                 Label("Сначала установите BlackHole (предыдущий шаг).", systemImage: "exclamationmark.triangle.fill")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(palette.gold)
             }
             HStack(spacing: 12) {
                 Button {
@@ -618,7 +634,7 @@ struct SetupWizardView: View {
                 } label: {
                     Label("Тестовая фраза в BlackHole", systemImage: "play.circle.fill")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(ZenActionButtonStyle())
                 .disabled(!model.enabled(AppRules.BTN_TEST_CALL, busy: state.testCall == .busy))
                 Button {
                     Task {
@@ -633,6 +649,7 @@ struct SetupWizardView: View {
                 } label: {
                     Label("Прослушать в наушниках", systemImage: "headphones")
                 }
+                .buttonStyle(ZenGhostButtonStyle())
                 .disabled(!model.enabled(AppRules.BTN_TEST_HEADPHONES, busy: state.testHeadphones == .busy))
                 if state.testCall == .busy || state.testHeadphones == .busy {
                     ProgressView().controlSize(.small)
@@ -641,7 +658,7 @@ struct SetupWizardView: View {
             Text("«\(model.currentTestPhrase)»")
                 .font(.callout)
                 .italic()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.desc)
         }
     }
 
@@ -658,7 +675,7 @@ struct SetupWizardView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             Text("Мастер всегда можно открыть снова кнопкой с волшебной палочкой.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(model.zenPalette.desc)
         }
     }
 
@@ -691,36 +708,42 @@ private struct StepRow<Actions: View>: View {
     let detail: String
     let check: Check
     @ViewBuilder var actions: Actions
+    @Environment(\.zenPalette) private var palette
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
             Image(systemName: icon)
                 .font(.title3)
                 .frame(width: 28)
-                .foregroundStyle(.tint)
+                .foregroundStyle(palette.accent)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
+                Text(title).font(.headline).foregroundStyle(palette.text)
                 Text(detail)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.desc)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 12)
             actions
+                .buttonStyle(ZenGhostButtonStyle())
             Group {
                 switch check {
-                case .ok: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                case .bad: Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+                case .ok: Image(systemName: "checkmark.circle.fill").foregroundStyle(palette.accent)
+                case .bad: Image(systemName: "xmark.circle.fill").foregroundStyle(palette.danger)
                 case .busy: ProgressView().controlSize(.small)
-                case .warn: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
-                case .unknown: Image(systemName: "circle").foregroundStyle(.tertiary)
+                case .warn: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(palette.gold)
+                case .unknown: Image(systemName: "circle").foregroundStyle(palette.muted)
                 }
             }
             .font(.title3)
             .frame(width: 24)
         }
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.04)))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.paneRest))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(palette.increaseContrast ? palette.rim : Color.clear, lineWidth: 1)
+        )
     }
 }
 

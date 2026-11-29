@@ -441,4 +441,85 @@ private typealias L = AppRulesLegacy
         for s in [Double.nan, .infinity, -.infinity, 1e300, -1e300, 0.0005, -0.0005, 1e12, -1e12] { log.check(F.millis(s), L.millis(s), "\(s)") }
         log.finish(minimumCases: 80_000)
     }
+
+    @Test func zenThemeRulesDifferential() {
+        let log = DiffLog("zenThemeRules (t27os)")
+        let bools = [false, true]
+        log.check(
+            [F.THEME_DARK, F.THEME_LIGHT, F.THEME_SYSTEM, F.THEME_NONE, F.DEFAULT_THEME,
+             F.ICON_MOON, F.ICON_SUN, F.ICON_AUTO, F.ROLE_COUNT, F.ALPHA_COUNT],
+            [L.THEME_DARK, L.THEME_LIGHT, L.THEME_SYSTEM, L.THEME_NONE, L.DEFAULT_THEME,
+             L.ICON_MOON, L.ICON_SUN, L.ICON_AUTO, L.ROLE_COUNT, L.ALPHA_COUNT],
+            "theme constants"
+        )
+        log.check(
+            [F.ZEN_SPACE_1, F.ZEN_SPACE_2, F.ZEN_SPACE_3, F.ZEN_SPACE_4, F.ZEN_SPACE_5,
+             F.ZEN_RADIUS_CONTROL, F.ZEN_RADIUS_CARD, F.ZEN_RADIUS_TILE, F.ZEN_RADIUS_OVERLAY],
+            [L.ZEN_SPACE_1, L.ZEN_SPACE_2, L.ZEN_SPACE_3, L.ZEN_SPACE_4, L.ZEN_SPACE_5,
+             L.ZEN_RADIUS_CONTROL, L.ZEN_RADIUS_CARD, L.ZEN_RADIUS_TILE, L.ZEN_RADIUS_OVERLAY],
+            "zen tokens"
+        )
+
+        for pref: Int32 in -3...5 {
+            log.check(F.validThemePref(pref), L.validThemePref(pref), "valid(\(pref))")
+            for resolved: Int32 in -2...4 {
+                log.check(F.nextThemePref(pref: pref, resolvedTheme: resolved),
+                          L.nextThemePref(pref: pref, resolvedTheme: resolved), "next(\(pref), \(resolved))")
+                log.check(F.themePillIcon(pref: pref, resolvedTheme: resolved),
+                          L.themePillIcon(pref: pref, resolvedTheme: resolved), "icon(\(pref), \(resolved))")
+            }
+            for systemDark in bools {
+                for overrideCode: Int32 in -2...4 {
+                    log.check(F.resolvedTheme(pref: pref, systemDark: systemDark, launchOverride: overrideCode),
+                              L.resolvedTheme(pref: pref, systemDark: systemDark, launchOverride: overrideCode),
+                              "resolved(\(pref), \(systemDark), \(overrideCode))")
+                }
+            }
+        }
+
+        for theme: Int32 in -2...4 {
+            for role: Int32 in -2...(F.ROLE_COUNT + 2) {
+                let rgbF = F.themeRGB(theme: theme, role: role)
+                let rgbL = L.themeRGB(theme: theme, role: role)
+                log.check(rgbF, rgbL, "rgb(\(theme), \(role))")
+                log.check(F.luma(rgb: rgbF), L.luma(rgb: rgbL), "luma(\(rgbF))")
+            }
+            for alphaRole: Int32 in -2...(F.ALPHA_COUNT + 2) {
+                for reduce in bools {
+                    for contrast in bools {
+                        log.check(F.themeAlphaPermille(theme: theme, alphaRole: alphaRole,
+                                                       reduceTransparency: reduce, increaseContrast: contrast),
+                                  L.themeAlphaPermille(theme: theme, alphaRole: alphaRole,
+                                                       reduceTransparency: reduce, increaseContrast: contrast),
+                                  "alpha(\(theme), \(alphaRole), \(reduce), \(contrast))")
+                    }
+                }
+            }
+        }
+
+        var rng = DiffRandom(seed: 0x0122)
+        for _ in 0..<60_000 {
+            let pref = rng.int32(-5...10)
+            let resolved = rng.int32(-3...5)
+            let sysDark = rng.bool()
+            let over = rng.int32(-3...5)
+            log.check(F.validThemePref(pref), L.validThemePref(pref), "fuzz valid \(pref)")
+            log.check(F.resolvedTheme(pref: pref, systemDark: sysDark, launchOverride: over),
+                      L.resolvedTheme(pref: pref, systemDark: sysDark, launchOverride: over), "fuzz resolved")
+            log.check(F.nextThemePref(pref: pref, resolvedTheme: resolved),
+                      L.nextThemePref(pref: pref, resolvedTheme: resolved), "fuzz next")
+            log.check(F.themePillIcon(pref: pref, resolvedTheme: resolved),
+                      L.themePillIcon(pref: pref, resolvedTheme: resolved), "fuzz icon")
+            let role = rng.int32(-3...18)
+            log.check(F.themeRGB(theme: resolved, role: role), L.themeRGB(theme: resolved, role: role), "fuzz rgb")
+            let alphaRole = rng.int32(-3...10)
+            let rT = rng.bool(), iC = rng.bool()
+            log.check(F.themeAlphaPermille(theme: resolved, alphaRole: alphaRole, reduceTransparency: rT, increaseContrast: iC),
+                      L.themeAlphaPermille(theme: resolved, alphaRole: alphaRole, reduceTransparency: rT, increaseContrast: iC),
+                      "fuzz alpha")
+            let rgb = Int64(bitPattern: rng.next())
+            log.check(F.luma(rgb: rgb), L.luma(rgb: rgb), "fuzz luma \(rgb)")
+        }
+        log.finish(minimumCases: 60_000)
+    }
 }

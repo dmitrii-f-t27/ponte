@@ -207,6 +207,45 @@ static const uint32_t UI_ROW_LENGTHS[5] = { 6, 4, 3, 4, 1 };
 #define UI_MIGRATE_MARK 2
 #define UI_PEERNOTE_NOT_RUNNING 1
 #define UI_PEERNOTE_SPEAKERS 2
+#define UI_THEME_DARK 0
+#define UI_THEME_LIGHT 1
+#define UI_THEME_SYSTEM 2
+#define UI_THEME_NONE -1
+#define UI_DEFAULT_THEME 0
+#define UI_ICON_MOON 0
+#define UI_ICON_SUN 1
+#define UI_ICON_AUTO 2
+#define UI_ROLE_BG 0
+#define UI_ROLE_BACK_TOP 1
+#define UI_ROLE_BACK_BOT 2
+#define UI_ROLE_TEXT 3
+#define UI_ROLE_DESC 4
+#define UI_ROLE_MUTED 5
+#define UI_ROLE_ACCENT 6
+#define UI_ROLE_ACCENT_DARK 7
+#define UI_ROLE_ACCENT_INK 8
+#define UI_ROLE_GOLD 9
+#define UI_ROLE_DANGER 10
+#define UI_ROLE_BORDER 11
+#define UI_ROLE_CARD_BORDER 12
+#define UI_ROLE_COUNT 13
+#define UI_ERROR_RGB 0xFF00FF
+#define UI_ALPHA_WINDOW_TINT 0
+#define UI_ALPHA_HEADER_FILL 1
+#define UI_ALPHA_PANE_REST 2
+#define UI_ALPHA_PANE_HOT 3
+#define UI_ALPHA_LINE 4
+#define UI_ALPHA_RIM 5
+#define UI_ALPHA_COUNT 6
+#define UI_ZEN_SPACE_1 4
+#define UI_ZEN_SPACE_2 6
+#define UI_ZEN_SPACE_3 10
+#define UI_ZEN_SPACE_4 16
+#define UI_ZEN_SPACE_5 28
+#define UI_ZEN_RADIUS_CONTROL 7
+#define UI_ZEN_RADIUS_CARD 12
+#define UI_ZEN_RADIUS_TILE 14
+#define UI_ZEN_RADIUS_OVERLAY 18
 /* -------------------------------------------------------
    Function prototypes
    ------------------------------------------------------- */
@@ -292,5 +331,12 @@ bool ui_listener_tick_reads_devices(bool sheet_open);
 bool ui_packs_banner_clears(bool shown, int32_t translators_failed);
 bool ui_blackhole_banner_clears(bool shown, bool has_call_output);
 int32_t ui_peer_notes(bool peer_on, bool running, bool headphones_like);
+int64_t ui_valid_theme_pref(int64_t pref);
+int64_t ui_resolved_theme(int64_t pref, bool system_dark, int64_t launch_override);
+int64_t ui_next_theme_pref(int64_t pref, int64_t resolved_theme);
+int64_t ui_theme_pill_icon(int64_t pref, int64_t resolved_theme);
+int64_t ui_theme_rgb(int64_t theme, int64_t role);
+int64_t ui_theme_alpha_permille(int64_t theme, int64_t alpha_role, bool reduce_transparency, bool increase_contrast);
+int64_t ui_luma(int64_t rgb);
 /* Function bodies: see the full header. */
 #endif

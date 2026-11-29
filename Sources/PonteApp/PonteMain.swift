@@ -12,6 +12,7 @@ struct PonteMain: App {
         Window("Ponte", id: "main") {
             MainView()
                 .environment(model)
+                .zenTheme(model.zenPalette)
                 .onAppear {
                     delegate.model = model
                     model.camera.start()
@@ -42,11 +43,21 @@ struct PonteMain: App {
                     .keyboardShortcut("k", modifiers: [.command, .shift])
                 Button("Мастер настройки…") { model.openWizard(.permissions) }
             }
+            CommandMenu("Вид") {
+                Button("Переключить тему") { model.cycleTheme() }
+                Divider()
+                Picker("Тема оформления", selection: $model.themePref) {
+                    ForEach(PonteThemePref.allCases) { pref in
+                        Text(pref.title).tag(pref)
+                    }
+                }
+            }
         }
 
         Settings {
             SettingsView()
                 .environment(model)
+                .zenTheme(model.zenPalette)
         }
     }
 }

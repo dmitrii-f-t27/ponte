@@ -177,6 +177,15 @@ C через `t27c gen-c`. Swift собирает факты, спрашивае
 `scripts/fetch-sherpa-onnx.sh`, `com.apple.security.cs.disable-library-validation` и подпись `Frameworks/*.dylib` в
 `bundle.sh` / `make-dmg.sh`.
 
+0.1.22 (2026-11-29): оформление Zen Design и светлая/тёмная темы из `t27os` (`TH_T27` / `TH_PAPER`). В `ui_rules.t27`
+перенесены состояния темы, роли RGB-палитры, прозрачность стёкол с доступностью (Reduce Transparency / Increase
+Contrast), геометрические токены Zen и проверка контраста `ui_luma` (`ui_valid_theme_pref`, `ui_resolved_theme`,
+`ui_next_theme_pref`, `ui_theme_pill_icon`, `ui_theme_rgb`, `ui_theme_alpha_permille`, `ui_luma`). В `PonteApp` добавлены
+`ZenTheme.swift` (`ZenPalette`, `ZenWindowBackground`, `ZenHairline`, `ZenActionButtonStyle`, `ZenGhostButtonStyle`,
+`ZenPillToggleStyle`, `ZenThemePillButton`), сохранение `PrefKey.theme`, наблюдение за системной темой и опциями
+доступности macOS в `AppModel`, переключатель темы на панели инструментов и в меню «Вид», выбор темы в настройках и
+единый Zen-стиль всех окон, листов и плавающих субтитров.
+
 Swift-фасады: в каждом модуле один файл правил (`PonteAudio/AudioRules.swift`, `PonteSpeech/SpeechRules.swift`,
 `PonteApp/AppRules.swift`). Пока C не готов, фасад содержит чистый Swift. При сведении тела фасадов
 заменяются вызовами C из `PonteSpecs`, а Swift-версии уходят в тесты как оракул для сравнительных тестов (как в DiskBloom).

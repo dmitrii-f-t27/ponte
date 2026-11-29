@@ -144,16 +144,18 @@ struct ChecklistView: View {
 
     var body: some View {
         @Bindable var model = model
+        let palette = model.zenPalette
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Image(systemName: "checklist")
                     .font(.title2)
-                    .foregroundStyle(.tint)
+                    .foregroundStyle(palette.accent)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Перед звонком")
                         .font(.title2.weight(.semibold))
+                        .foregroundStyle(palette.text)
                     Text("Включите микрофон в Meet и наденьте наушники. Без наушников Ponte слушает микрофон ноутбука.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.desc)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -161,7 +163,7 @@ struct ChecklistView: View {
             .padding(.top, 22)
             .padding(.bottom, 16)
 
-            Divider()
+            ZenHairline(axis: .horizontal)
 
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(model.checklistItems) { ChecklistRow(item: $0) }
@@ -174,20 +176,21 @@ struct ChecklistView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
 
-            Divider()
+            ZenHairline(axis: .horizontal)
 
             HStack(spacing: 12) {
                 Toggle("Показывать при запуске", isOn: $model.checklistOnLaunch)
                     .toggleStyle(.checkbox)
                 Spacer()
                 Button("Закрыть") { model.showChecklist = false }
+                    .buttonStyle(ZenGhostButtonStyle())
                     .keyboardShortcut(.cancelAction)
                 Button {
                     model.startFromChecklist()
                 } label: {
                     Label("Начать", systemImage: "play.fill")
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(ZenActionButtonStyle())
                 .keyboardShortcut(.defaultAction)
                 .disabled(!AppRules.checklistCanStart(runState: model.runState.code))
                 .accessibilityHint("Закрыть список и начать перевод")
@@ -196,11 +199,14 @@ struct ChecklistView: View {
             .padding(.vertical, 14)
         }
         .frame(width: 620)
+        .background(ZenWindowBackground().ignoresSafeArea())
+        .zenTheme(palette)
     }
 }
 
 private struct ChecklistRow: View {
     let item: ChecklistItem
+    @Environment(\.zenPalette) private var palette
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -210,8 +216,9 @@ private struct ChecklistRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.title)
                     .fontWeight(.semibold)
+                    .foregroundStyle(palette.text)
                 Text(item.detail)
-                    .foregroundStyle(item.mark == .bad ? .primary : .secondary)
+                    .foregroundStyle(item.mark == .bad ? palette.text : palette.desc)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
@@ -220,27 +227,31 @@ private struct ChecklistRow: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(background))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(palette.increaseContrast ? palette.rim : Color.clear, lineWidth: 1)
+        )
         .accessibilityElement(children: .combine)
     }
 
     private var background: Color {
         switch item.mark {
-        case .bad: Color.red.opacity(0.09)
-        case .warn: Color.orange.opacity(0.08)
-        default: Color.clear
+        case .bad: palette.danger.opacity(0.12)
+        case .warn: palette.gold.opacity(0.12)
+        default: palette.paneRest
         }
     }
 
     @ViewBuilder private var icon: some View {
         switch item.mark {
         case .ok:
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(palette.accent)
         case .warn:
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(palette.gold)
         case .bad:
-            Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+            Image(systemName: "xmark.circle.fill").foregroundStyle(palette.danger)
         case .info:
-            Image(systemName: "info.circle").foregroundStyle(.blue)
+            Image(systemName: "info.circle").foregroundStyle(palette.desc)
         case .unknown:
             ProgressView().controlSize(.small)
         }

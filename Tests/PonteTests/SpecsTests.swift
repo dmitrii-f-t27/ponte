@@ -489,6 +489,55 @@ private struct Samples {
         #expect(!ui_auto_downloads_neural_voice(false, true, false, true, false))
         #expect(!ui_auto_downloads_neural_voice(false, true, false, false, true))
     }
+
+    @Test func zenThemeRules() {
+        let dark = Int64(UI_THEME_DARK)
+        let light = Int64(UI_THEME_LIGHT)
+        let system = Int64(UI_THEME_SYSTEM)
+        let none = Int64(UI_THEME_NONE)
+        let def = Int64(UI_DEFAULT_THEME)
+
+        #expect(def == dark)
+        #expect(ui_valid_theme_pref(-1) == def)
+        #expect(ui_valid_theme_pref(light) == light)
+        #expect(ui_valid_theme_pref(system) == system)
+        #expect(ui_valid_theme_pref(99) == def)
+
+        #expect(ui_resolved_theme(dark, false, none) == dark)
+        #expect(ui_resolved_theme(light, true, none) == light)
+        #expect(ui_resolved_theme(system, true, none) == dark)
+        #expect(ui_resolved_theme(system, false, none) == light)
+        #expect(ui_resolved_theme(dark, false, light) == light)
+        #expect(ui_resolved_theme(light, false, dark) == dark)
+
+        #expect(ui_next_theme_pref(dark, dark) == light)
+        #expect(ui_next_theme_pref(light, light) == dark)
+        #expect(ui_next_theme_pref(system, dark) == light)
+        #expect(ui_next_theme_pref(system, light) == dark)
+
+        #expect(ui_theme_pill_icon(dark, dark) == Int64(UI_ICON_MOON))
+        #expect(ui_theme_pill_icon(light, light) == Int64(UI_ICON_SUN))
+
+        #expect(ui_theme_rgb(dark, Int64(UI_ROLE_BG)) == 0x000000)
+        #expect(ui_theme_rgb(dark, Int64(UI_ROLE_ACCENT)) == 0x00FF88)
+        #expect(ui_theme_rgb(dark, Int64(UI_ROLE_ACCENT_INK)) == 0x06140D)
+        #expect(ui_theme_rgb(light, Int64(UI_ROLE_BG)) == 0xFFFFFF)
+        #expect(ui_theme_rgb(light, Int64(UI_ROLE_ACCENT)) == 0x00A35C)
+        #expect(ui_theme_rgb(light, Int64(UI_ROLE_ACCENT_INK)) == 0xFFFFFF)
+        #expect(ui_theme_rgb(dark, Int64(UI_ROLE_COUNT)) == Int64(UI_ERROR_RGB))
+
+        #expect(ui_luma(0xFFFFFF) - ui_luma(0x000000) >= 125)
+        #expect(ui_luma(0x00FF88) - ui_luma(0x06140D) >= 125)
+        #expect(ui_luma(0xFFFFFF) - ui_luma(0x00A35C) >= 125)
+
+        #expect(ui_theme_alpha_permille(dark, Int64(UI_ALPHA_WINDOW_TINT), false, false) == 860)
+        #expect(ui_theme_alpha_permille(light, Int64(UI_ALPHA_WINDOW_TINT), false, false) == 880)
+        #expect(ui_theme_alpha_permille(dark, Int64(UI_ALPHA_WINDOW_TINT), true, false) == 1000)
+        #expect(ui_theme_alpha_permille(dark, Int64(UI_ALPHA_LINE), false, true) == 600)
+        #expect(ui_theme_alpha_permille(light, Int64(UI_ALPHA_RIM), false, true) == 600)
+        #expect(UI_ZEN_SPACE_1 == 4 && UI_ZEN_SPACE_5 == 28)
+        #expect(UI_ZEN_RADIUS_CONTROL == 7 && UI_ZEN_RADIUS_OVERLAY == 18)
+    }
 }
 
 // MARK: - transcript_rules

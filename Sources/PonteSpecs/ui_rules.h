@@ -211,6 +211,45 @@ static const uint32_t UI_ROW_LENGTHS[5] = { 6, 4, 3, 4, 1 };
 #define UI_MIGRATE_MARK 2
 #define UI_PEERNOTE_NOT_RUNNING 1
 #define UI_PEERNOTE_SPEAKERS 2
+#define UI_THEME_DARK 0
+#define UI_THEME_LIGHT 1
+#define UI_THEME_SYSTEM 2
+#define UI_THEME_NONE -1
+#define UI_DEFAULT_THEME 0
+#define UI_ICON_MOON 0
+#define UI_ICON_SUN 1
+#define UI_ICON_AUTO 2
+#define UI_ROLE_BG 0
+#define UI_ROLE_BACK_TOP 1
+#define UI_ROLE_BACK_BOT 2
+#define UI_ROLE_TEXT 3
+#define UI_ROLE_DESC 4
+#define UI_ROLE_MUTED 5
+#define UI_ROLE_ACCENT 6
+#define UI_ROLE_ACCENT_DARK 7
+#define UI_ROLE_ACCENT_INK 8
+#define UI_ROLE_GOLD 9
+#define UI_ROLE_DANGER 10
+#define UI_ROLE_BORDER 11
+#define UI_ROLE_CARD_BORDER 12
+#define UI_ROLE_COUNT 13
+#define UI_ERROR_RGB 0xFF00FF
+#define UI_ALPHA_WINDOW_TINT 0
+#define UI_ALPHA_HEADER_FILL 1
+#define UI_ALPHA_PANE_REST 2
+#define UI_ALPHA_PANE_HOT 3
+#define UI_ALPHA_LINE 4
+#define UI_ALPHA_RIM 5
+#define UI_ALPHA_COUNT 6
+#define UI_ZEN_SPACE_1 4
+#define UI_ZEN_SPACE_2 6
+#define UI_ZEN_SPACE_3 10
+#define UI_ZEN_SPACE_4 16
+#define UI_ZEN_SPACE_5 28
+#define UI_ZEN_RADIUS_CONTROL 7
+#define UI_ZEN_RADIUS_CARD 12
+#define UI_ZEN_RADIUS_TILE 14
+#define UI_ZEN_RADIUS_OVERLAY 18
 
 /* -------------------------------------------------------
    Function prototypes
@@ -298,6 +337,13 @@ bool ui_listener_tick_reads_devices(bool sheet_open);
 bool ui_packs_banner_clears(bool shown, int32_t translators_failed);
 bool ui_blackhole_banner_clears(bool shown, bool has_call_output);
 int32_t ui_peer_notes(bool peer_on, bool running, bool headphones_like);
+int64_t ui_valid_theme_pref(int64_t pref);
+int64_t ui_resolved_theme(int64_t pref, bool system_dark, int64_t launch_override);
+int64_t ui_next_theme_pref(int64_t pref, int64_t resolved_theme);
+int64_t ui_theme_pill_icon(int64_t pref, int64_t resolved_theme);
+int64_t ui_theme_rgb(int64_t theme, int64_t role);
+int64_t ui_theme_alpha_permille(int64_t theme, int64_t alpha_role, bool reduce_transparency, bool increase_contrast);
+int64_t ui_luma(int64_t rgb);
 
 /* -------------------------------------------------------
    Function implementations
@@ -1124,6 +1170,194 @@ int32_t ui_peer_notes(bool peer_on, bool running, bool headphones_like) {
     return notes;
 }
 
+int64_t ui_valid_theme_pref(int64_t pref) {
+    if (((pref >= UI_THEME_DARK) && (pref <= UI_THEME_SYSTEM))) {
+        return pref;
+    }
+    return UI_DEFAULT_THEME;
+}
+
+int64_t ui_resolved_theme(int64_t pref, bool system_dark, int64_t launch_override) {
+    if (((launch_override == UI_THEME_DARK) || (launch_override == UI_THEME_LIGHT))) {
+        return launch_override;
+    }
+    int64_t p = ui_valid_theme_pref(pref);
+    if ((p == UI_THEME_DARK)) {
+        return UI_THEME_DARK;
+    }
+    if ((p == UI_THEME_LIGHT)) {
+        return UI_THEME_LIGHT;
+    }
+    if (system_dark) {
+        return UI_THEME_DARK;
+    }
+    return UI_THEME_LIGHT;
+}
+
+int64_t ui_next_theme_pref(int64_t pref, int64_t resolved_theme) {
+    if ((pref == UI_THEME_DARK)) {
+        return UI_THEME_LIGHT;
+    }
+    if ((pref == UI_THEME_LIGHT)) {
+        return UI_THEME_DARK;
+    }
+    if ((resolved_theme == UI_THEME_DARK)) {
+        return UI_THEME_LIGHT;
+    }
+    return UI_THEME_DARK;
+}
+
+int64_t ui_theme_pill_icon(int64_t pref, int64_t resolved_theme) {
+    if ((resolved_theme == UI_THEME_LIGHT)) {
+        return UI_ICON_SUN;
+    }
+    if ((pref == UI_THEME_LIGHT)) {
+        return UI_ICON_MOON;
+    }
+    return UI_ICON_MOON;
+}
+
+int64_t ui_theme_rgb(int64_t theme, int64_t role) {
+    bool light = (theme == UI_THEME_LIGHT);
+    if ((role == UI_ROLE_BG)) {
+        if (light) {
+            return 0xFFFFFF;
+        }
+        return 0x000000;
+    }
+    if ((role == UI_ROLE_BACK_TOP)) {
+        if (light) {
+            return 0xF7F5F2;
+        }
+        return 0x1C1B1A;
+    }
+    if ((role == UI_ROLE_BACK_BOT)) {
+        if (light) {
+            return 0xEDEAE4;
+        }
+        return 0x080808;
+    }
+    if ((role == UI_ROLE_TEXT)) {
+        if (light) {
+            return 0x000000;
+        }
+        return 0xFFFFFF;
+    }
+    if ((role == UI_ROLE_DESC)) {
+        if (light) {
+            return 0x4D4D4D;
+        }
+        return 0xA6A6A6;
+    }
+    if ((role == UI_ROLE_MUTED)) {
+        if (light) {
+            return 0x666666;
+        }
+        return 0x888888;
+    }
+    if ((role == UI_ROLE_ACCENT)) {
+        if (light) {
+            return 0x00A35C;
+        }
+        return 0x00FF88;
+    }
+    if ((role == UI_ROLE_ACCENT_DARK)) {
+        if (light) {
+            return 0x007A45;
+        }
+        return 0x00CC66;
+    }
+    if ((role == UI_ROLE_ACCENT_INK)) {
+        if (light) {
+            return 0xFFFFFF;
+        }
+        return 0x06140D;
+    }
+    if ((role == UI_ROLE_GOLD)) {
+        if (light) {
+            return 0xB38F00;
+        }
+        return 0xFFD700;
+    }
+    if ((role == UI_ROLE_DANGER)) {
+        if (light) {
+            return 0xD93025;
+        }
+        return 0xFF5252;
+    }
+    if ((role == UI_ROLE_BORDER)) {
+        if (light) {
+            return 0xEBEBEB;
+        }
+        return 0x141414;
+    }
+    if ((role == UI_ROLE_CARD_BORDER)) {
+        if (light) {
+            return 0xCCCCCC;
+        }
+        return 0x333333;
+    }
+    return UI_ERROR_RGB;
+}
+
+int64_t ui_theme_alpha_permille(int64_t theme, int64_t alpha_role, bool reduce_transparency, bool increase_contrast) {
+    bool light = (theme == UI_THEME_LIGHT);
+    if ((alpha_role == UI_ALPHA_WINDOW_TINT)) {
+        if (reduce_transparency) {
+            return 1000;
+        }
+        if (light) {
+            return 880;
+        }
+        return 860;
+    }
+    if ((alpha_role == UI_ALPHA_HEADER_FILL)) {
+        if (light) {
+            return 550;
+        }
+        return 450;
+    }
+    if ((alpha_role == UI_ALPHA_PANE_REST)) {
+        if (light) {
+            return 45;
+        }
+        return 60;
+    }
+    if ((alpha_role == UI_ALPHA_PANE_HOT)) {
+        if (light) {
+            return 80;
+        }
+        return 110;
+    }
+    if ((alpha_role == UI_ALPHA_LINE)) {
+        if (increase_contrast) {
+            return 600;
+        }
+        if (light) {
+            return 90;
+        }
+        return 120;
+    }
+    if ((alpha_role == UI_ALPHA_RIM)) {
+        if (increase_contrast) {
+            return 600;
+        }
+        if (light) {
+            return 110;
+        }
+        return 140;
+    }
+    return 0;
+}
+
+int64_t ui_luma(int64_t rgb) {
+    int64_t c = (rgb & 0xFFFFFF);
+    int64_t r = ((c >> 16) & 255);
+    int64_t g = ((c >> 8) & 255);
+    int64_t b = (c & 255);
+    return ((((299 * r) + (587 * g)) + (114 * b)) / 1000);
+}
+
 /* -------------------------------------------------------
    Tests
    ------------------------------------------------------- */
@@ -1719,6 +1953,84 @@ void test_ui_neural_voice_auto_download(void) {
     assert((ui_auto_downloads_neural_voice(false, true, false, false, true) == false));
 }
 
+void test_ui_zen_theme_rules(void) {
+    assert((UI_DEFAULT_THEME == UI_THEME_DARK));
+    assert((ui_valid_theme_pref(-1) == UI_DEFAULT_THEME));
+    assert((ui_valid_theme_pref(0) == UI_THEME_DARK));
+    assert((ui_valid_theme_pref(1) == UI_THEME_LIGHT));
+    assert((ui_valid_theme_pref(2) == UI_THEME_SYSTEM));
+    assert((ui_valid_theme_pref(3) == UI_DEFAULT_THEME));
+    assert((ui_resolved_theme(UI_THEME_DARK, false, UI_THEME_NONE) == UI_THEME_DARK));
+    assert((ui_resolved_theme(UI_THEME_LIGHT, true, UI_THEME_NONE) == UI_THEME_LIGHT));
+    assert((ui_resolved_theme(UI_THEME_SYSTEM, true, UI_THEME_NONE) == UI_THEME_DARK));
+    assert((ui_resolved_theme(UI_THEME_SYSTEM, false, UI_THEME_NONE) == UI_THEME_LIGHT));
+    assert((ui_resolved_theme(UI_THEME_DARK, false, UI_THEME_LIGHT) == UI_THEME_LIGHT));
+    assert((ui_resolved_theme(UI_THEME_LIGHT, false, UI_THEME_DARK) == UI_THEME_DARK));
+    assert((ui_resolved_theme(UI_THEME_LIGHT, false, 99) == UI_THEME_LIGHT));
+    assert((ui_next_theme_pref(UI_THEME_DARK, UI_THEME_DARK) == UI_THEME_LIGHT));
+    assert((ui_next_theme_pref(UI_THEME_LIGHT, UI_THEME_LIGHT) == UI_THEME_DARK));
+    assert((ui_next_theme_pref(UI_THEME_SYSTEM, UI_THEME_DARK) == UI_THEME_LIGHT));
+    assert((ui_next_theme_pref(UI_THEME_SYSTEM, UI_THEME_LIGHT) == UI_THEME_DARK));
+    assert((ui_next_theme_pref(99, UI_THEME_LIGHT) == UI_THEME_DARK));
+    assert((ui_next_theme_pref(-1, UI_THEME_DARK) == UI_THEME_LIGHT));
+    assert((ui_theme_pill_icon(UI_THEME_DARK, UI_THEME_DARK) == UI_ICON_MOON));
+    assert((ui_theme_pill_icon(UI_THEME_LIGHT, UI_THEME_LIGHT) == UI_ICON_SUN));
+    assert((ui_theme_pill_icon(UI_THEME_SYSTEM, UI_THEME_DARK) == UI_ICON_MOON));
+    assert((ui_theme_pill_icon(UI_THEME_SYSTEM, UI_THEME_LIGHT) == UI_ICON_SUN));
+    assert((ui_theme_rgb(UI_THEME_DARK, UI_ROLE_BG) == 0x000000));
+    assert((ui_theme_rgb(UI_THEME_DARK, UI_ROLE_BACK_TOP) == 0x1C1B1A));
+    assert((ui_theme_rgb(UI_THEME_DARK, UI_ROLE_BACK_BOT) == 0x080808));
+    assert((ui_theme_rgb(UI_THEME_DARK, UI_ROLE_ACCENT) == 0x00FF88));
+    assert((ui_theme_rgb(UI_THEME_DARK, UI_ROLE_ACCENT_INK) == 0x06140D));
+    assert((ui_theme_rgb(UI_THEME_LIGHT, UI_ROLE_BG) == 0xFFFFFF));
+    assert((ui_theme_rgb(UI_THEME_LIGHT, UI_ROLE_BACK_TOP) == 0xF7F5F2));
+    assert((ui_theme_rgb(UI_THEME_LIGHT, UI_ROLE_BACK_BOT) == 0xEDEAE4));
+    assert((ui_theme_rgb(UI_THEME_LIGHT, UI_ROLE_ACCENT) == 0x00A35C));
+    assert((ui_theme_rgb(UI_THEME_LIGHT, UI_ROLE_ACCENT_INK) == 0xFFFFFF));
+    assert((ui_theme_rgb(UI_THEME_DARK, -1) == UI_ERROR_RGB));
+    assert((ui_theme_rgb(UI_THEME_LIGHT, UI_ROLE_COUNT) == UI_ERROR_RGB));
+    int64_t dark_bg_luma = ui_luma(ui_theme_rgb(UI_THEME_DARK, UI_ROLE_BG));
+    int64_t dark_text_luma = ui_luma(ui_theme_rgb(UI_THEME_DARK, UI_ROLE_TEXT));
+    int64_t light_bg_luma = ui_luma(ui_theme_rgb(UI_THEME_LIGHT, UI_ROLE_BG));
+    int64_t light_text_luma = ui_luma(ui_theme_rgb(UI_THEME_LIGHT, UI_ROLE_TEXT));
+    assert(((dark_text_luma - dark_bg_luma) >= 125));
+    assert(((light_bg_luma - light_text_luma) >= 125));
+    int64_t dark_acc_luma = ui_luma(ui_theme_rgb(UI_THEME_DARK, UI_ROLE_ACCENT));
+    int64_t dark_ink_luma = ui_luma(ui_theme_rgb(UI_THEME_DARK, UI_ROLE_ACCENT_INK));
+    int64_t light_acc_luma = ui_luma(ui_theme_rgb(UI_THEME_LIGHT, UI_ROLE_ACCENT));
+    int64_t light_ink_luma = ui_luma(ui_theme_rgb(UI_THEME_LIGHT, UI_ROLE_ACCENT_INK));
+    assert(((dark_acc_luma - dark_ink_luma) >= 125));
+    assert(((light_ink_luma - light_acc_luma) >= 125));
+    assert((ui_theme_alpha_permille(UI_THEME_DARK, UI_ALPHA_WINDOW_TINT, false, false) == 860));
+    assert((ui_theme_alpha_permille(UI_THEME_LIGHT, UI_ALPHA_WINDOW_TINT, false, false) == 880));
+    assert((ui_theme_alpha_permille(UI_THEME_DARK, UI_ALPHA_WINDOW_TINT, true, false) == 1000));
+    assert((ui_theme_alpha_permille(UI_THEME_LIGHT, UI_ALPHA_WINDOW_TINT, true, false) == 1000));
+    assert((ui_theme_alpha_permille(UI_THEME_DARK, UI_ALPHA_HEADER_FILL, false, false) == 450));
+    assert((ui_theme_alpha_permille(UI_THEME_LIGHT, UI_ALPHA_HEADER_FILL, false, false) == 550));
+    assert((ui_theme_alpha_permille(UI_THEME_DARK, UI_ALPHA_PANE_REST, false, false) == 60));
+    assert((ui_theme_alpha_permille(UI_THEME_LIGHT, UI_ALPHA_PANE_REST, false, false) == 45));
+    assert((ui_theme_alpha_permille(UI_THEME_DARK, UI_ALPHA_PANE_HOT, false, false) == 110));
+    assert((ui_theme_alpha_permille(UI_THEME_LIGHT, UI_ALPHA_PANE_HOT, false, false) == 80));
+    assert((ui_theme_alpha_permille(UI_THEME_DARK, UI_ALPHA_LINE, false, false) == 120));
+    assert((ui_theme_alpha_permille(UI_THEME_LIGHT, UI_ALPHA_LINE, false, false) == 90));
+    assert((ui_theme_alpha_permille(UI_THEME_DARK, UI_ALPHA_LINE, false, true) == 600));
+    assert((ui_theme_alpha_permille(UI_THEME_LIGHT, UI_ALPHA_LINE, false, true) == 600));
+    assert((ui_theme_alpha_permille(UI_THEME_DARK, UI_ALPHA_RIM, false, false) == 140));
+    assert((ui_theme_alpha_permille(UI_THEME_LIGHT, UI_ALPHA_RIM, false, false) == 110));
+    assert((ui_theme_alpha_permille(UI_THEME_DARK, UI_ALPHA_RIM, false, true) == 600));
+    assert((ui_theme_alpha_permille(UI_THEME_LIGHT, UI_ALPHA_RIM, false, true) == 600));
+    assert((ui_theme_alpha_permille(UI_THEME_DARK, 99, true, true) == 0));
+    assert((UI_ZEN_SPACE_1 == 4));
+    assert((UI_ZEN_SPACE_2 == 6));
+    assert((UI_ZEN_SPACE_3 == 10));
+    assert((UI_ZEN_SPACE_4 == 16));
+    assert((UI_ZEN_SPACE_5 == 28));
+    assert((UI_ZEN_RADIUS_CONTROL == 7));
+    assert((UI_ZEN_RADIUS_CARD == 12));
+    assert((UI_ZEN_RADIUS_TILE == 14));
+    assert((UI_ZEN_RADIUS_OVERLAY == 18));
+}
+
 
 /* -------------------------------------------------------
    Test runner (compile with -DT27_TEST_MAIN to execute)
@@ -1737,7 +2049,8 @@ int main(void) {
     test_ui_blackhole_reload_rules();
     test_ui_models_auto_and_banner_guard();
     test_ui_neural_voice_auto_download();
-    printf("All %d tests passed.\n", 10);
+    test_ui_zen_theme_rules();
+    printf("All %d tests passed.\n", 11);
     return 0;
 }
 #endif /* T27_TEST_MAIN */

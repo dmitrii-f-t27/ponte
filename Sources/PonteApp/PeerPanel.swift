@@ -9,12 +9,14 @@ struct PeerPanel: View {
 
     var body: some View {
         @Bindable var model = model
+        let palette = model.zenPalette
         VStack(alignment: .leading, spacing: 12) {
             Text("Русские в звонке")
                 .font(.headline)
+                .foregroundStyle(palette.text)
             Text("Русские в звонке слышат друг друга своими голосами, без перевода, а португалец этот голос не слышит. Один нажимает «Создать код» и отправляет код остальным русским (в Telegram или WhatsApp, не португальцу). Все вводят этот код и нажимают «Подключиться».")
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.desc)
                 .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 8) {
@@ -24,12 +26,14 @@ struct PeerPanel: View {
                     .frame(minWidth: 180)
                     .disabled(model.peerOn)
                 Button("Создать код") { model.newPeerSecret() }
+                    .buttonStyle(ZenGhostButtonStyle())
                     .disabled(model.peerOn)
                     .accessibilityHint("Новый случайный код для русских в этом звонке")
                 Button("Скопировать") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(model.peerSecret, forType: .string)
                 }
+                .buttonStyle(ZenGhostButtonStyle())
                 .disabled(model.peerSecret.isEmpty)
                 .accessibilityHint("Скопировать код, чтобы отправить его второму русскому")
             }
@@ -38,45 +42,47 @@ struct PeerPanel: View {
                 Button(model.peerOn ? "Отключиться" : "Подключиться") {
                     model.setPeer(on: !model.peerOn)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(model.peerOn ? .red : .accentColor)
+                .buttonStyle(ZenActionButtonStyle(tint: model.peerOn ? palette.danger : palette.accent,
+                                                  ink: model.peerOn ? .white : palette.accentInk))
                 Toggle("Мой голос русским", isOn: Binding(get: { !model.peerMuted }, set: { model.peerMuted = !$0 }))
                     .disabled(!model.peerOn)
                     .accessibilityHint("Выключите, чтобы второй русский вас не слышал")
             }
 
             Label(statusText, systemImage: statusIcon)
-                .foregroundStyle(statusColor)
+                .foregroundStyle(statusColor(palette: palette))
             if model.peerOn, model.peerListener {
                 Label("В комнате есть участник, который не назвался: возможно, кто-то подслушивает. Отключитесь и создайте новый код.",
                       systemImage: "exclamationmark.shield.fill")
                     .font(.callout)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if AppRules.peerNotes(peerOn: model.peerOn, running: model.isRunning, headphonesLike: model.headphonesLike) & AppRules.PEERNOTE_NOT_RUNNING != 0 {
                 Label("Вас услышат, когда перевод запущен (кнопка «Старт»). Других русских вы слышите уже сейчас.",
                       systemImage: "info.circle")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.desc)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if AppRules.peerNotes(peerOn: model.peerOn, running: model.isRunning, headphonesLike: model.headphonesLike) & AppRules.PEERNOTE_SPEAKERS != 0 {
                 Label("Без наушников вас слышно только пока вы держите кнопку разговора: иначе второй русский услышит себя эхом.",
                       systemImage: "headphones")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(palette.gold)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let notice = model.peerNotice {
                 Text(notice)
                     .font(.callout)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(palette.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(16)
         .frame(width: 420)
+        .background(ZenWindowBackground().ignoresSafeArea())
+        .zenTheme(palette)
     }
 
     private var statusText: String {
@@ -100,12 +106,12 @@ struct PeerPanel: View {
         }
     }
 
-    private var statusColor: Color {
+    private func statusColor(palette: ZenPalette) -> Color {
         switch model.peerStatus {
-        case PeerRules.statusLinked: return .green
-        case PeerRules.statusFailed: return .red
-        case PeerRules.statusWaiting, PeerRules.statusConnecting: return .orange
-        default: return .secondary
+        case PeerRules.statusLinked: return palette.accent
+        case PeerRules.statusFailed: return palette.danger
+        case PeerRules.statusWaiting, PeerRules.statusConnecting: return palette.gold
+        default: return palette.desc
         }
     }
 }
@@ -125,6 +131,7 @@ struct PeerToolbarButton: View {
         .popover(isPresented: $shown, arrowEdge: .bottom) {
             PeerPanel()
                 .environment(model)
+                .zenTheme(model.zenPalette)
         }
     }
 
