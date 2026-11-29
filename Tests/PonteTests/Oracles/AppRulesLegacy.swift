@@ -1204,4 +1204,125 @@ extension AppRulesLegacy {
     /// `attempt += 1` while the name exists, now bounded at 999.
     static func nextAttempt(_ attempt: Int32) -> Int32 { attempt < 1 ? 1 : (attempt > 999 ? attempt : attempt + 1) }
     static func attemptAllowed(_ attempt: Int32) -> Bool { (1...999).contains(attempt) }
+
+    // MARK: - Zen design & theme rules (oracle)
+
+    static let THEME_DARK: Int32 = 0
+    static let THEME_LIGHT: Int32 = 1
+    static let THEME_SYSTEM: Int32 = 2
+    static let THEME_NONE: Int32 = -1
+    static let DEFAULT_THEME: Int32 = 0
+
+    static let ICON_MOON: Int32 = 0
+    static let ICON_SUN: Int32 = 1
+    static let ICON_AUTO: Int32 = 2
+
+    static let ROLE_BG: Int32 = 0
+    static let ROLE_BACK_TOP: Int32 = 1
+    static let ROLE_BACK_BOT: Int32 = 2
+    static let ROLE_TEXT: Int32 = 3
+    static let ROLE_DESC: Int32 = 4
+    static let ROLE_MUTED: Int32 = 5
+    static let ROLE_ACCENT: Int32 = 6
+    static let ROLE_ACCENT_DARK: Int32 = 7
+    static let ROLE_ACCENT_INK: Int32 = 8
+    static let ROLE_GOLD: Int32 = 9
+    static let ROLE_DANGER: Int32 = 10
+    static let ROLE_BORDER: Int32 = 11
+    static let ROLE_CARD_BORDER: Int32 = 12
+    static let ROLE_COUNT: Int32 = 13
+    static let ERROR_RGB: Int64 = 0xFF00FF
+
+    static let ALPHA_WINDOW_TINT: Int32 = 0
+    static let ALPHA_HEADER_FILL: Int32 = 1
+    static let ALPHA_PANE_REST: Int32 = 2
+    static let ALPHA_PANE_HOT: Int32 = 3
+    static let ALPHA_LINE: Int32 = 4
+    static let ALPHA_RIM: Int32 = 5
+    static let ALPHA_COUNT: Int32 = 6
+
+    static let ZEN_SPACE_1: Int32 = 4
+    static let ZEN_SPACE_2: Int32 = 6
+    static let ZEN_SPACE_3: Int32 = 10
+    static let ZEN_SPACE_4: Int32 = 16
+    static let ZEN_SPACE_5: Int32 = 28
+    static let ZEN_RADIUS_CONTROL: Int32 = 7
+    static let ZEN_RADIUS_CARD: Int32 = 12
+    static let ZEN_RADIUS_TILE: Int32 = 14
+    static let ZEN_RADIUS_OVERLAY: Int32 = 18
+
+    static func validThemePref(_ pref: Int32) -> Int32 {
+        (THEME_DARK...THEME_SYSTEM).contains(pref) ? pref : DEFAULT_THEME
+    }
+
+    static func resolvedTheme(pref: Int32, systemDark: Bool, launchOverride: Int32) -> Int32 {
+        if launchOverride == THEME_DARK || launchOverride == THEME_LIGHT { return launchOverride }
+        switch validThemePref(pref) {
+        case THEME_DARK: return THEME_DARK
+        case THEME_LIGHT: return THEME_LIGHT
+        default: return systemDark ? THEME_DARK : THEME_LIGHT
+        }
+    }
+
+    static func nextThemePref(pref: Int32, resolvedTheme: Int32) -> Int32 {
+        if pref == THEME_DARK { return THEME_LIGHT }
+        if pref == THEME_LIGHT { return THEME_DARK }
+        return resolvedTheme == THEME_DARK ? THEME_LIGHT : THEME_DARK
+    }
+
+    static func themePillIcon(pref: Int32, resolvedTheme: Int32) -> Int32 {
+        let _ = pref
+        return resolvedTheme == THEME_LIGHT ? ICON_SUN : ICON_MOON
+    }
+
+    static func themeRGB(theme: Int32, role: Int32) -> Int64 {
+        let light = theme == THEME_LIGHT
+        switch role {
+        case ROLE_BG: return light ? 0xFFFFFF : 0x000000
+        case ROLE_BACK_TOP: return light ? 0xF7F5F2 : 0x1C1B1A
+        case ROLE_BACK_BOT: return light ? 0xEDEAE4 : 0x080808
+        case ROLE_TEXT: return light ? 0x000000 : 0xFFFFFF
+        case ROLE_DESC: return light ? 0x4D4D4D : 0xA6A6A6
+        case ROLE_MUTED: return light ? 0x666666 : 0x888888
+        case ROLE_ACCENT: return light ? 0x00A35C : 0x00FF88
+        case ROLE_ACCENT_DARK: return light ? 0x007A45 : 0x00CC66
+        case ROLE_ACCENT_INK: return light ? 0xFFFFFF : 0x06140D
+        case ROLE_GOLD: return light ? 0xB38F00 : 0xFFD700
+        case ROLE_DANGER: return light ? 0xD93025 : 0xFF5252
+        case ROLE_BORDER: return light ? 0xEBEBEB : 0x141414
+        case ROLE_CARD_BORDER: return light ? 0xCCCCCC : 0x333333
+        default: return ERROR_RGB
+        }
+    }
+
+    static func themeAlphaPermille(theme: Int32, alphaRole: Int32, reduceTransparency: Bool, increaseContrast: Bool) -> Int32 {
+        let light = theme == THEME_LIGHT
+        switch alphaRole {
+        case ALPHA_WINDOW_TINT:
+            if reduceTransparency { return 1000 }
+            return light ? 880 : 860
+        case ALPHA_HEADER_FILL:
+            return light ? 550 : 450
+        case ALPHA_PANE_REST:
+            return light ? 45 : 60
+        case ALPHA_PANE_HOT:
+            return light ? 80 : 110
+        case ALPHA_LINE:
+            if increaseContrast { return 600 }
+            return light ? 90 : 120
+        case ALPHA_RIM:
+            if increaseContrast { return 600 }
+            return light ? 110 : 140
+        default:
+            return 0
+        }
+    }
+
+    static func luma(rgb: Int64) -> Int64 {
+        let c = rgb & 0xFFFFFF
+        let r = (c >> 16) & 255
+        let g = (c >> 8) & 255
+        let b = c & 255
+        return (299 * r + 587 * g + 114 * b) / 1000
+    }
 }

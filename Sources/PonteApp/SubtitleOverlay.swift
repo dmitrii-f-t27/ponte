@@ -13,10 +13,15 @@ final class SubtitleOverlayController {
 
     func show() {
         if panel == nil { panel = makePanel() }
+        updateAppearance(model.zenPalette.isDark)
         panel?.orderFrontRegardless()
     }
 
     func hide() { panel?.orderOut(nil) }
+
+    func updateAppearance(_ isDark: Bool) {
+        panel?.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+    }
 
     private func makePanel() -> NSPanel {
         let panel = SubtitlePanel(contentRect: NSRect(x: 0, y: 0, width: 760, height: 130),
@@ -32,11 +37,12 @@ final class SubtitleOverlayController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.appearance = NSAppearance(named: model.zenPalette.isDark ? .darkAqua : .aqua)
         panel.minSize = NSSize(width: 360, height: 90)
 
         let root = SubtitleOverlayView(onClose: { [weak model] in model?.overlayVisible = false })
             .environment(model)
+            .zenTheme(model.zenPalette)
         let host = NSHostingView(rootView: root)
         host.sizingOptions = []
         panel.contentView = host
@@ -58,22 +64,30 @@ private final class SubtitlePanel: NSPanel {
 /// Behind-window blur, so the call shows through.
 struct VisualEffectBackground: NSViewRepresentable {
     var material: NSVisualEffectView.Material = .hudWindow
+    var isDark: Bool? = nil
 
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = material
         view.blendingMode = .behindWindow
         view.state = .active
+        if let isDark {
+            view.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        }
         return view
     }
 
     func updateNSView(_ view: NSVisualEffectView, context: Context) {
         view.material = material
+        if let isDark {
+            view.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        }
     }
 }
 
 struct SubtitleOverlayView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.zenPalette) private var palette
     var onClose: () -> Void
     @State private var hovering = false
     @State private var panelHeight: CGFloat = 130
@@ -87,19 +101,20 @@ struct SubtitleOverlayView: View {
     }
 
     var body: some View {
+        let palette = model.zenPalette
         ZStack(alignment: .topTrailing) {
             VStack(alignment: .leading, spacing: 8) {
                 if lastTwo.isEmpty {
                     Text(model.isRunning ? "Ponte слушает собеседников…" : "Здесь появятся субтитры. Нажмите «Старт» в Ponte.")
                         .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(palette.desc)
                 } else {
                     ForEach(Array(lastTwo.enumerated()), id: \.element.id) { index, line in
                         let newest = index == lastTwo.count - 1
                         Text(line.translation ?? "")
                             .font(.system(size: newest ? model.fontSize + 4 : model.fontSize - 2,
                                           weight: newest ? .semibold : .regular))
-                            .foregroundStyle(.white.opacity(newest ? 1 : 0.62))
+                            .foregroundStyle(newest ? palette.text : palette.desc)
                             .lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -108,7 +123,7 @@ struct SubtitleOverlayView: View {
                     Text(model.incomingPartial)
                         .font(.system(size: 15))
                         .italic()
-                        .foregroundStyle(.white.opacity(0.5))
+                        .foregroundStyle(palette.accent)
                         .lineLimit(1)
                 }
             }
@@ -120,7 +135,7 @@ struct SubtitleOverlayView: View {
                 Button(action: onClose) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 16))
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(palette.desc)
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint("Скрыть субтитры")
@@ -129,12 +144,16 @@ struct SubtitleOverlayView: View {
         }
         .background {
             ZStack {
-                VisualEffectBackground()
-                Color.black.opacity(0.5)
+                VisualEffectBackground(material: .underWindowBackground, isDark: palette.isDark)
+                palette.backBottom.opacity(palette.reduceTransparency ? 1.0 : (palette.isDark ? 0.68 : 0.84))
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(.white.opacity(0.12)))
+        .clipShape(RoundedRectangle(cornerRadius: CGFloat(AppRules.ZEN_RADIUS_OVERLAY), style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: CGFloat(AppRules.ZEN_RADIUS_OVERLAY), style: .continuous)
+                .strokeBorder(palette.rim, lineWidth: 1)
+        )
+        .zenTheme(palette)
         .gesture(WindowDragGesture())
         .onHover { hovering = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }

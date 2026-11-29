@@ -25,6 +25,23 @@ enum PrefKey {
     static let overlayVisible = "overlayVisible"
     static let setupCompleted = "setupCompleted"
     static let checklistOnLaunch = "checklistOnLaunch"  // «Перед звонком» opens at launch
+    static let theme = "theme"                          // PonteThemePref rawValue (0 dark, 1 light, 2 system)
+}
+
+enum PonteThemePref: Int32, CaseIterable, Identifiable {
+    case dark = 0
+    case light = 1
+    case system = 2
+
+    var id: Int32 { rawValue }
+
+    var title: String {
+        switch self {
+        case .dark: "Тёмная (T27)"
+        case .light: "Светлая (Paper)"
+        case .system: "Как в macOS"
+        }
+    }
 }
 
 enum TranslatorKind: String, CaseIterable, Identifiable {

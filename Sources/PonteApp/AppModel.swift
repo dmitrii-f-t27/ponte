@@ -8,6 +8,7 @@ import PonteCamera
 import PonteCore
 import PontePeer
 import PonteSpeech
+import SwiftUI
 import Translation
 
 /// A status light (AppRules.LIGHT_*), as the views draw it.
@@ -207,6 +208,8 @@ final class AppModel {
     @ObservationIgnored private var claudeChecked = false
     @ObservationIgnored private var cachedClaude: ClaudeTranslator?
     @ObservationIgnored private var activationObserver: NSObjectProtocol?
+    @ObservationIgnored private var accessibilityObserver: NSObjectProtocol?
+    @ObservationIgnored private var appearanceObserver: NSObjectProtocol?
     @ObservationIgnored private var incomingTap: AppAudioTapSource?
     @ObservationIgnored private var outgoingMic: MicSource?
     @ObservationIgnored private var terminationSignal: DispatchSourceSignal?
@@ -387,6 +390,50 @@ final class AppModel {
     var setupCompleted: Bool { didSet { defaults.set(setupCompleted, forKey: PrefKey.setupCompleted) } }
     /// «Показывать при запуске» of the checklist «Перед звонком».
     var checklistOnLaunch: Bool { didSet { defaults.set(checklistOnLaunch, forKey: PrefKey.checklistOnLaunch) } }
+    var themePref: PonteThemePref {
+        didSet {
+            defaults.set(Int(themePref.rawValue), forKey: PrefKey.theme)
+            applyAppAppearance()
+        }
+    }
+    var systemDark: Bool = AppModel.readSystemDark() {
+        didSet {
+            if themePref == .system { applyAppAppearance() }
+        }
+    }
+    var reduceTransparency: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    var increaseContrast: Bool = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+
+    var resolvedThemeCode: Int32 {
+        AppRules.resolvedTheme(pref: themePref.rawValue, systemDark: systemDark, launchOverride: launch.appearanceCode)
+    }
+
+    var zenPalette: ZenPalette {
+        ZenPalette(themeCode: resolvedThemeCode, reduceTransparency: reduceTransparency, increaseContrast: increaseContrast)
+    }
+
+    var resolvedColorScheme: ColorScheme {
+        resolvedThemeCode == AppRules.THEME_LIGHT ? .light : .dark
+    }
+
+    func cycleTheme() {
+        let nextCode = AppRules.nextThemePref(pref: themePref.rawValue, resolvedTheme: resolvedThemeCode)
+        if let next = PonteThemePref(rawValue: nextCode) {
+            themePref = next
+        }
+    }
+
+    func applyAppAppearance() {
+        let isDark = resolvedThemeCode != AppRules.THEME_LIGHT
+        if let app = NSApp {
+            app.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        }
+        overlay?.updateAppearance(isDark)
+    }
+
+    private static func readSystemDark() -> Bool {
+        UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+    }
 
     // MARK: Session
 
@@ -511,6 +558,10 @@ final class AppModel {
         setupCompleted = d.bool(forKey: PrefKey.setupCompleted)
         checklistOnLaunch = d.object(forKey: PrefKey.checklistOnLaunch) == nil ? AppRules.DEFAULT_CHECKLIST_ON_LAUNCH
             : d.bool(forKey: PrefKey.checklistOnLaunch)
+        let storedTheme = d.object(forKey: PrefKey.theme) == nil
+            ? AppRules.DEFAULT_THEME : Int32(clamping: d.integer(forKey: PrefKey.theme))
+        themePref = PonteThemePref(rawValue: AppRules.validThemePref(storedTheme)) ?? .dark
+        applyAppAppearance()
         // Launch arguments for demos, screenshots and end-to-end checks (LaunchOptions):
         //   open dist/Ponte.app --args -PonteWizardStep 3 -PonteAutostart YES
         showWizard = AppRules.wizardShowOnLaunchInMode(setupCompleted: setupCompleted, forcedStep: launch.wizardStep,
@@ -564,9 +615,22 @@ final class AppModel {
         if launch.autostart {
             Task { await start() }
         }
-        if let appearance = launch.appearance {
-            NSApp.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
+        accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+                self?.increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            }
         }
+        appearanceObserver = DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"), object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.systemDark = AppModel.readSystemDark()
+            }
+        }
+        applyAppAppearance()
     }
 
     /// Test mode: `kill -TERM` quits like ⌘Q (stop, save the transcript), so scripts can end a run.
@@ -588,6 +652,10 @@ final class AppModel {
 
     private func appBecameActive() {
         refreshCatalogs()
+        systemDark = Self.readSystemDark()
+        reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+        increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        applyAppAppearance()
         let granted = PushToTalkMonitor.hasGlobalPermission
         if granted != accessibilityGranted {
             accessibilityGranted = granted
@@ -1930,6 +1998,7 @@ final class AppModel {
     private func updateOverlay() {
         if overlayVisible {
             if overlay == nil { overlay = SubtitleOverlayController(model: self) }
+            overlay?.updateAppearance(zenPalette.isDark)
             overlay?.show()
         } else {
             overlay?.hide()

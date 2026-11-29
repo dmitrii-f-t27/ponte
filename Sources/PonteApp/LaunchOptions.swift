@@ -24,6 +24,15 @@ struct LaunchOptions {
     var wizardStep = AppRules.WZ_NONE
     var appearance: String?
 
+    var appearanceCode: Int32 {
+        guard let value = appearance?.lowercased() else { return AppRules.THEME_NONE }
+        switch value {
+        case "dark": return AppRules.THEME_DARK
+        case "light": return AppRules.THEME_LIGHT
+        default: return AppRules.THEME_NONE
+        }
+    }
+
     /// Files instead of devices: no permissions or call needed.
     var isTestMode: Bool {
         AppRules.isTestMode(hasIncomingFile: incomingFile != nil, hasOutgoingFile: outgoingFile != nil,

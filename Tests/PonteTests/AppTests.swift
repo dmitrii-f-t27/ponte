@@ -1,12 +1,14 @@
 // Tests for the app's pure logic: AppRules (the oracle for the t27 specs),
 // TranslationLane, GlossaryTerm, TranscriptExporter, LaunchOptions, WAVFileSink.
 // All fakes here are prefixed `AppTest` to avoid clashing with other agents' tests.
+import AppKit
 import AVFoundation
 import Foundation
 import PonteAudio
 @testable import PonteApp
 import PonteCore
 import PonteSpeech
+import SwiftUI
 import Testing
 
 // MARK: - Fakes
@@ -1503,4 +1505,237 @@ private typealias R = AppRules
     #expect(model.voiceEN == "ai.ponte.supertonic.M1")
     #expect(model.hasVoice(SpeechRules.genderFemale, .ru))
     #expect(model.hasVoice(SpeechRules.genderMale, .ru))
+}
+
+// MARK: - Zen Design & t27os Themes (0.1.22)
+
+@MainActor @Test func themePrefPersistenceCycleAndLaunchOverride() {
+    let d = UserDefaults.standard
+    let prevTheme = d.object(forKey: PrefKey.theme)
+    let prevMic = d.object(forKey: PrefKey.micUID)
+    let prevMigrated = d.object(forKey: PrefKey.micAutoMigrated)
+    defer {
+        if let prevTheme { d.set(prevTheme, forKey: PrefKey.theme) } else { d.removeObject(forKey: PrefKey.theme) }
+        if let prevMic { d.set(prevMic, forKey: PrefKey.micUID) } else { d.removeObject(forKey: PrefKey.micUID) }
+        if let prevMigrated { d.set(prevMigrated, forKey: PrefKey.micAutoMigrated) } else { d.removeObject(forKey: PrefKey.micAutoMigrated) }
+    }
+
+    // Default theme when unset is Dark (TH_T27 = 0).
+    d.removeObject(forKey: PrefKey.theme)
+    let model = AppModel(launch: LaunchOptions(arguments: [:]))
+    #expect(model.themePref == .dark)
+    #expect(model.resolvedThemeCode == R.THEME_DARK)
+    #expect(model.zenPalette.isDark)
+
+    // Cycle Dark -> Light persists cleanly.
+    model.cycleTheme()
+    #expect(model.themePref == .light)
+    #expect(model.resolvedThemeCode == R.THEME_LIGHT)
+    #expect(!model.zenPalette.isDark)
+    #expect(d.integer(forKey: PrefKey.theme) == Int(R.THEME_LIGHT))
+
+    let reloaded = AppModel(launch: LaunchOptions(arguments: [:]))
+    #expect(reloaded.themePref == .light)
+    #expect(reloaded.resolvedThemeCode == R.THEME_LIGHT)
+
+    // Cycle Light -> Dark.
+    reloaded.cycleTheme()
+    #expect(reloaded.themePref == .dark)
+    #expect(reloaded.resolvedThemeCode == R.THEME_DARK)
+
+    // System preference tracks systemDark, and 1-click cycle flips opposite to resolved theme.
+    reloaded.themePref = .system
+    reloaded.systemDark = true
+    #expect(reloaded.resolvedThemeCode == R.THEME_DARK)
+    reloaded.cycleTheme()
+    #expect(reloaded.themePref == .light)
+
+    reloaded.themePref = .system
+    reloaded.systemDark = false
+    #expect(reloaded.resolvedThemeCode == R.THEME_LIGHT)
+    reloaded.cycleTheme()
+    #expect(reloaded.themePref == .dark)
+
+    // Launch override -PonteAppearance overrides resolved theme without mutating stored preference.
+    let darkOverride = AppModel(launch: LaunchOptions(arguments: ["PonteAppearance": "dark"]))
+    #expect(darkOverride.resolvedThemeCode == R.THEME_DARK)
+    reloaded.themePref = .dark
+    let lightOverride = AppModel(launch: LaunchOptions(arguments: ["PonteAppearance": "light"]))
+    #expect(lightOverride.themePref == .dark)
+    #expect(lightOverride.resolvedThemeCode == R.THEME_LIGHT)
+    #expect(!lightOverride.zenPalette.isDark)
+
+    // Accessibility alphas and contrast bounds.
+    let standardDark = ZenPalette(themeCode: R.THEME_DARK, reduceTransparency: false, increaseContrast: false)
+    let a11yDark = ZenPalette(themeCode: R.THEME_DARK, reduceTransparency: true, increaseContrast: true)
+    #expect(standardDark.windowTintAlpha == 0.86)
+    #expect(a11yDark.windowTintAlpha == 1.0)
+    #expect(a11yDark.lineAlpha == 0.6)
+    #expect(a11yDark.rimAlpha == 0.6)
+}
+
+@MainActor
+private func renderOffscreenZenPNG<V: View>(_ view: V, size: NSSize, isDark: Bool, useMinFittingHeight: Bool = false, to url: URL) throws {
+    _ = NSApplication.shared
+    let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+    let window = NSWindow(
+        contentRect: NSRect(origin: NSPoint(x: -20_000, y: -20_000), size: size),
+        styleMask: [.borderless],
+        backing: .buffered,
+        defer: false
+    )
+    window.isReleasedWhenClosed = false
+    window.appearance = appearance
+    window.isOpaque = true
+    window.backgroundColor = isDark ? .black : .white
+    let host = NSHostingView(rootView: view)
+    host.appearance = appearance
+    let finalHeight = useMinFittingHeight ? max(size.height, ceil(host.fittingSize.height)) : size.height
+    let finalSize = NSSize(width: size.width, height: finalHeight)
+    window.setContentSize(finalSize)
+    host.frame = NSRect(origin: .zero, size: finalSize)
+    window.contentView = host
+    window.layoutIfNeeded()
+    host.layoutSubtreeIfNeeded()
+    guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
+        Issue.record("Failed to allocate bitmap rep for \(url.lastPathComponent)")
+        return
+    }
+    host.cacheDisplay(in: host.bounds, to: rep)
+    guard let png = rep.representation(using: .png, properties: [:]) else {
+        Issue.record("Failed to encode PNG for \(url.lastPathComponent)")
+        return
+    }
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try png.write(to: url)
+    window.contentView = nil
+    window.close()
+}
+
+@MainActor @Test func renderZenThemeSnapshots() throws {
+    let d = UserDefaults.standard
+    let prevTheme = d.object(forKey: PrefKey.theme)
+    let prevCallLang = d.object(forKey: PrefKey.callLanguage)
+    let prevMic = d.object(forKey: PrefKey.micUID)
+    let prevMigrated = d.object(forKey: PrefKey.micAutoMigrated)
+    defer {
+        if let prevTheme { d.set(prevTheme, forKey: PrefKey.theme) } else { d.removeObject(forKey: PrefKey.theme) }
+        if let prevCallLang { d.set(prevCallLang, forKey: PrefKey.callLanguage) } else { d.removeObject(forKey: PrefKey.callLanguage) }
+        if let prevMic { d.set(prevMic, forKey: PrefKey.micUID) } else { d.removeObject(forKey: PrefKey.micUID) }
+        if let prevMigrated { d.set(prevMigrated, forKey: PrefKey.micAutoMigrated) } else { d.removeObject(forKey: PrefKey.micAutoMigrated) }
+    }
+
+    let envSnapshotDir = ProcessInfo.processInfo.environment["PONTE_SNAPSHOT_DIR"]
+    let previewDir = envSnapshotDir.map { URL(fileURLWithPath: $0) }
+        ?? FileManager.default.temporaryDirectory.appendingPathComponent("ponte-zen-snapshots-\(UUID().uuidString)")
+    defer {
+        if envSnapshotDir == nil {
+            try? FileManager.default.removeItem(at: previewDir)
+        }
+    }
+    let baseTime = Date(timeIntervalSince1970: 1_800_000_000)
+
+    for isDark in [true, false] {
+        let modeName = isDark ? "dark" : "light"
+        let model = AppModel(launch: LaunchOptions(arguments: [
+            "PonteTranscriptDir": previewDir.appendingPathComponent("transcripts-\(modeName)").path,
+            "PonteCallLang": "en-US",
+            "PonteAppearance": modeName,
+        ]))
+        model.themePref = isDark ? .dark : .light
+        model.showWizard = false
+        model.showChecklist = false
+        model.runState = .running
+        model.activeSourceName = "BrowserOS (Meet)"
+        model.sourceCheck = .ok
+        model.sourceLevel = 0.42
+        model.micCheck = .ok
+        model.micLevel = 0.28
+        model.lastLatency = 0.74
+        model.markSpeechModelReady(.enUS)
+        model.markSpeechModelReady(.ru)
+        model.packAvailability[PackPair(from: .enUS, to: .ru)] = R.LIGHT_OK
+        model.packAvailability[PackPair(from: .ru, to: .enUS)] = R.LIGHT_OK
+        model.neuralVoicesReady = true
+        model.lines = [
+            ConversationLine(
+                direction: .incoming,
+                at: baseTime,
+                original: "Let's review the release milestones before tomorrow's call.",
+                translation: "Давайте проверим этапы релиза перед завтрашним звонком.",
+                latency: 0.68,
+                sourceLang: .enUS,
+                targetLang: .ru
+            ),
+            ConversationLine(
+                direction: .incoming,
+                at: baseTime.addingTimeInterval(6),
+                original: "Does the new voice sound clear on your headphones?",
+                translation: "Новый голос хорошо звучит в ваших наушниках?",
+                latency: 0.74,
+                sourceLang: .enUS,
+                targetLang: .ru
+            ),
+            ConversationLine(
+                direction: .outgoing,
+                at: baseTime.addingTimeInterval(11),
+                original: "Да, слышно отлично, переходим к следующему пункту.",
+                translation: "Yes, it sounds great, let's move on to the next item.",
+                latency: 0.62,
+                sourceLang: .ru,
+                targetLang: .enUS
+            ),
+            ConversationLine(
+                direction: .outgoing,
+                at: baseTime.addingTimeInterval(17),
+                original: "Можем отправлять сборку команде на проверку.",
+                translation: "We can send the build to the team for review.",
+                latency: 0.59,
+                sourceLang: .ru,
+                targetLang: .enUS
+            ),
+        ]
+        model.incomingPartial = "Sounds good, let's…"
+
+        let mainURL = previewDir.appendingPathComponent("main_\(modeName).png")
+        try renderOffscreenZenPNG(
+            MainView(runLaunchTasks: false).environment(model).zenTheme(model.zenPalette),
+            size: NSSize(width: 1080, height: 700),
+            isDark: isDark,
+            to: mainURL
+        )
+
+        let settingsURL = previewDir.appendingPathComponent("settings_\(modeName).png")
+        try renderOffscreenZenPNG(
+            SettingsView(initialTab: .voice).environment(model).zenTheme(model.zenPalette),
+            size: NSSize(width: 680, height: 590),
+            isDark: isDark,
+            to: settingsURL
+        )
+
+        let checklistURL = previewDir.appendingPathComponent("checklist_\(modeName).png")
+        model.runState = .idle
+        try renderOffscreenZenPNG(
+            ChecklistView().environment(model).zenTheme(model.zenPalette),
+            size: NSSize(width: 620, height: 500),
+            isDark: isDark,
+            useMinFittingHeight: true,
+            to: checklistURL
+        )
+
+        let wizardURL = previewDir.appendingPathComponent("wizard_\(modeName).png")
+        model.wizardStep = .models
+        try renderOffscreenZenPNG(
+            SetupWizardView().environment(model).zenTheme(model.zenPalette),
+            size: NSSize(width: 840, height: 620),
+            isDark: isDark,
+            to: wizardURL
+        )
+
+        for url in [mainURL, settingsURL, checklistURL, wizardURL] {
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            let bytes = (attrs[.size] as? NSNumber)?.intValue ?? 0
+            #expect(bytes > 2_000, "Rendered PNG \(url.lastPathComponent) should be non-trivial")
+        }
+    }
 }

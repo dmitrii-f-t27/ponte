@@ -8,6 +8,7 @@ import SwiftUI
 /// progress never sends anything to a half-typed address. SettingsView adds it as a tab.
 struct AnalysisSettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.zenPalette) private var palette
     @State private var draftKey = ""
     @State private var draftBaseURL = ""
     @State private var draftModel = ""
@@ -47,9 +48,10 @@ struct AnalysisSettingsView: View {
                     HStack {
                         Text("Изменения ещё не применены: нажмите Enter, перейдите в другое поле или «Применить».")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.desc)
                         Spacer()
                         Button("Применить", action: applyDrafts)
+                            .buttonStyle(ZenActionButtonStyle())
                             .disabled(draftURLProblem != nil || draftModelProblem != nil)
                             .accessibilityHint("Применить базовый URL и модель")
                     }
@@ -58,7 +60,7 @@ struct AnalysisSettingsView: View {
                     if let endpoint = analysis.endpointText {
                         Text("Запросы: \(endpoint)")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.desc)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .textSelection(.enabled)
@@ -69,6 +71,7 @@ struct AnalysisSettingsView: View {
                             analysis.resetToDefaults()
                             syncDrafts()
                         }
+                        .buttonStyle(ZenGhostButtonStyle())
                         .accessibilityHint("Базовый URL и модель этого сервиса по умолчанию")
                     }
                 }
@@ -79,21 +82,21 @@ struct AnalysisSettingsView: View {
                      + "важные данные (имена, суммы, даты, телефоны, e-mail, ссылки), договорённости, задачи, "
                      + "открытые вопросы, риски, следующие шаги. Подойдёт любой сервис с OpenAI-совместимым API: "
                      + "адрес https://, а http:// — только для сервера на этом Маке (\(AnalysisTexts.thisMac)).")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.desc)
             }
 
             Section("API-ключ") {
                 if analysis.hasKey {
                     Label(keyText(analysis), systemImage: "checkmark.seal.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(palette.accent)
                     if analysis.configCheck == AnalysisRules.configKeyElsewhere, let problem = analysis.configProblem {
                         Label(problem, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(palette.gold)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 } else {
                     Label("Ключа \(analysis.providerName) нет", systemImage: "key")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.desc)
                 }
                 // A visible box with its label above it: in a Form row the field was only a grey prompt at the right edge,
                 // and the owner could not find where to paste the key (2026-10-14).
@@ -108,9 +111,11 @@ struct AnalysisSettingsView: View {
                 }
                 HStack {
                     Button("Сохранить ключ", action: save)
+                        .buttonStyle(ZenActionButtonStyle())
                         .disabled(draftKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityHint("Записать ключ в связку ключей macOS для этого базового URL")
                     Button("Удалить ключ", role: .destructive) { analysis.deleteKey() }
+                        .buttonStyle(ZenGhostButtonStyle(destructive: true))
                         .disabled(!analysis.hasKey)
                         .accessibilityHint("Удалить ключ этого сервиса из связки ключей")
                     Spacer()
@@ -118,22 +123,23 @@ struct AnalysisSettingsView: View {
                         ProgressView().controlSize(.small)
                     }
                     Button("Проверить") { analysis.probe() }
+                        .buttonStyle(ZenGhostButtonStyle())
                         .disabled(!analysis.configured || analysis.probeResult == .running)
                         .accessibilityHint("Отправить короткий запрос и проверить ключ, адрес и модель")
                 }
                 if let message = analysis.keyMessage {
                     Text(message)
                         .font(.callout)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.desc)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 switch analysis.probeResult {
                 case .ok(let text):
                     Label(text, systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(palette.accent)
                 case .failed(let text):
                     Label(text, systemImage: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(palette.gold)
                         .textSelection(.enabled)
                 default:
                     EmptyView()
@@ -148,10 +154,11 @@ struct AnalysisSettingsView: View {
                      + "\(analysis.providerName). Звук никуда не уходит. Ключ хранится только в связке ключей macOS и "
                      + "отправляется только на адрес, для которого его сохранили. Выключение останавливает и запросы, "
                      + "которые уже идут. Отчёт можно открыть кнопкой «Отчёт по звонку» и сохранить в TXT.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.desc)
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
         .onAppear {
             model.analysis.loadKeyIfNeeded()
             syncDrafts()
@@ -167,7 +174,7 @@ struct AnalysisSettingsView: View {
     private func hint(_ text: String) -> some View {
         Text(text)
             .font(.caption)
-            .foregroundStyle(.orange)
+            .foregroundStyle(palette.gold)
             .fixedSize(horizontal: false, vertical: true)
     }
 

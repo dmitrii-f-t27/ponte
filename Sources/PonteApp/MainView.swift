@@ -8,26 +8,30 @@ import Translation
 
 struct MainView: View {
     @Environment(AppModel.self) private var model
+    var runLaunchTasks = true
 
     var body: some View {
         @Bindable var model = model
+        let palette = model.zenPalette
         VStack(spacing: 0) {
             ControlBar()
             if let banner = model.banner {
                 BannerView(banner: banner, perform: { model.perform($0) }, dismiss: { model.banner = nil })
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
-            Divider()
+            ZenHairline(axis: .horizontal)
             HStack(spacing: 0) {
                 IncomingColumn()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                Divider()
+                ZenHairline(axis: .vertical)
                 OutgoingColumn()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(minWidth: 880, minHeight: 560)
-        .background(Color(nsColor: .textBackgroundColor))
+        .background(ZenWindowBackground().ignoresSafeArea())
+        .background(ZenWindowConfigurator(isDark: palette.isDark))
+        .zenTheme(palette)
         .animation(.easeOut(duration: 0.2), value: model.banner)
         .toolbar { MainToolbar() }
         .callAnalysis()
@@ -39,9 +43,11 @@ struct MainView: View {
             case .wizard:
                 SetupWizardView()
                     .environment(model)
+                    .zenTheme(model.zenPalette)
             case .checklist:
                 ChecklistView()
                     .environment(model)
+                    .zenTheme(model.zenPalette)
             }
         }
         .translationTask(model.autoPackConfig) { session in
@@ -52,7 +58,9 @@ struct MainView: View {
                 Task { await model.checkAndPrepareDefaultModels() }
             }
         }
-        .task { model.appDidLaunchOnce() }
+        .task {
+            if runLaunchTasks { model.appDidLaunchOnce() }
+        }
     }
 }
 
@@ -94,6 +102,8 @@ private struct MainToolbar: ToolbarContent {
             }
             .accessibilityHint("Мастер настройки: разрешения, модели, BlackHole")
 
+            ZenThemePillButton()
+
             SettingsLink {
                 Label("Настройки", systemImage: "gearshape")
             }
@@ -106,19 +116,20 @@ private struct MainToolbar: ToolbarContent {
 
 private struct ControlBar: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.zenPalette) private var palette
 
     var body: some View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Text("Слушать")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.desc)
                 SourcePicker()
                     .frame(width: 280)
                     .disabled(!model.enabled(AppRules.BTN_SOURCE))
                     .accessibilityHint(model.enabled(AppRules.BTN_SOURCE) ? "Программа, в которой идёт звонок" : "Источник меняется после «Стоп»")
                 Text("Язык")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.desc)
                 Picker("Язык звонка", selection: $model.callLanguage) {
                     Text("PT-BR").tag(Lang.ptBR)
                     Text("EN").tag(Lang.enUS)
@@ -135,6 +146,7 @@ private struct ControlBar: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
+        .background(palette.headerFill)
     }
 }
 
@@ -187,6 +199,7 @@ private struct SourcePicker: View {
 
 private struct StartStopButton: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.zenPalette) private var palette
 
     var body: some View {
         switch model.runState {
@@ -194,22 +207,21 @@ private struct StartStopButton: View {
             Button { model.toggleRun() } label: {
                 Label("Старт", systemImage: "play.fill").frame(minWidth: 84)
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(ZenActionButtonStyle())
             .controlSize(.large)
             .keyboardShortcut(model.commandReturnShortcut(TextRules.CMDRET_RUN))
         case .running:
             Button { model.toggleRun() } label: {
                 Label("Стоп", systemImage: "stop.fill").frame(minWidth: 84)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.red)
+            .buttonStyle(ZenActionButtonStyle(tint: palette.danger, ink: .white))
             .controlSize(.large)
             .keyboardShortcut(model.commandReturnShortcut(TextRules.CMDRET_RUN))
         case .starting, .stopping:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
                 Text(model.runState == .starting ? "Запуск…" : "Остановка…")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.desc)
             }
             .frame(minWidth: 110, minHeight: 28)
         }
@@ -218,9 +230,10 @@ private struct StartStopButton: View {
 
 private struct StatusRow: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.zenPalette) private var palette
 
     var body: some View {
-        HStack(spacing: 8) {
+        ZenFlowLayout(spacing: 6, lineSpacing: 6) {
             StatusChip(title: "Звук источника", systemImage: "speaker.wave.2", check: model.sourceCheck,
                        level: model.sourceLevel, help: model.sourceHelp)
             StatusChip(title: "Микрофон", systemImage: "mic", check: model.micCheck,
@@ -242,14 +255,15 @@ private struct StatusRow: View {
                        help: model.modelsChipHelp, action: model.modelsChipAction)
             StatusChip(title: "Задержка", systemImage: "timer", check: .unknown,
                        value: model.lastLatency.map(secondsText) ?? "—",
-                       valueTint: latencyTint(model.latencyColorCode),
+                       valueTint: latencyTint(model.latencyColorCode, palette: palette),
                        help: "От конца фразы до перевода на экране (цель — до 2 с)")
-            Spacer(minLength: 0)
             HearMenu()
             if model.speakerWarning {
                 Label("Динамики Мака — нужны наушники", systemImage: "headphones")
                     .font(.callout)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(palette.gold)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .accessibilityHint("Микрофон услышит собеседников из динамиков. Наденьте наушники.")
             }
         }
@@ -264,6 +278,7 @@ private struct ColumnHeader<Controls: View>: View {
     let systemImage: String
     let tint: Color
     @ViewBuilder var controls: Controls
+    @Environment(\.zenPalette) private var palette
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -272,12 +287,17 @@ private struct ColumnHeader<Controls: View>: View {
                     .foregroundStyle(tint)
                 Text(title)
                     .font(.title2.weight(.semibold))
+                    .foregroundStyle(palette.text)
                 Text(route)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .font(.caption.monospaced().weight(.medium))
+                    .foregroundStyle(palette.muted)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(palette.paneRest))
                 Spacer()
             }
-            HStack(spacing: 10) { controls }
+            HStack(spacing: 6) { controls }
+                .font(.callout)
                 .controlSize(.regular)
         }
         .padding(.horizontal, 22)
@@ -288,20 +308,22 @@ private struct ColumnHeader<Controls: View>: View {
 
 private struct IncomingColumn: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.zenPalette) private var palette
 
     var body: some View {
         @Bindable var model = model
         VStack(spacing: 0) {
-            ColumnHeader(title: "Они → по-русски", route: "\(model.callLanguage.rawValue) → ru", systemImage: "person.2.wave.2.fill", tint: .blue) {
+            ColumnHeader(title: "Они → по-русски", route: "\(model.callLanguage.rawValue) → ru",
+                         systemImage: "person.2.wave.2.fill", tint: palette.desc) {
                 Toggle(isOn: $model.speakRussian) {
                     Label("Голос в наушники", systemImage: "headphones")
                 }
-                .toggleStyle(.button)
+                .toggleStyle(ZenPillToggleStyle())
                 .accessibilityHint("Озвучивать русский перевод в наушники")
                 Toggle(isOn: $model.hearOriginal) {
                     Label("Слышать их", systemImage: "speaker.wave.2")
                 }
-                .toggleStyle(.button)
+                .toggleStyle(ZenPillToggleStyle())
                 .disabled(!model.canMuteOriginal)
                 .accessibilityHint(model.callLanguage == .enUS
                     ? "Слышать голоса собеседников на английском вместе с переводом"
@@ -311,15 +333,16 @@ private struct IncomingColumn: View {
                 } label: {
                     Label("Повторить", systemImage: "arrow.counterclockwise")
                 }
+                .buttonStyle(ZenGhostButtonStyle())
                 .disabled(!model.enabled(AppRules.BTN_REPLAY_INCOMING))
                 .accessibilityHint("Повторить последнюю фразу в наушники")
                 VoiceGenderSwitch(lang: .ru)
                 Spacer()
                 if model.incomingSpeaking {
-                    SpeakingBadge(text: "в наушниках", tint: .blue)
+                    SpeakingBadge(text: "в наушниках", tint: palette.accentDark)
                 }
             }
-            Divider().padding(.horizontal, 22)
+            ZenHairline(axis: .horizontal).padding(.horizontal, 22)
             TranscriptList(lines: model.incomingLines, partial: model.incomingPartial, fontSize: model.fontSize,
                            emptyIcon: "text.bubble",
                            emptyTitle: "Здесь будет перевод собеседников",
@@ -332,30 +355,33 @@ private struct IncomingColumn: View {
 
 private struct OutgoingColumn: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.zenPalette) private var palette
 
     var body: some View {
         @Bindable var model = model
         let targetWord = model.callLanguage == .enUS ? "английский" : "португальский"
         VStack(spacing: 0) {
-            ColumnHeader(title: model.outgoingColumnTitle, route: "ru → \(model.callLanguage.rawValue)", systemImage: "person.wave.2.fill", tint: .green) {
+            ColumnHeader(title: model.outgoingColumnTitle, route: "ru → \(model.callLanguage.rawValue)",
+                         systemImage: "person.wave.2.fill", tint: palette.accent) {
                 Button {
                     model.replayLast(.outgoing)
                 } label: {
                     Label("Сказать заново", systemImage: "arrow.counterclockwise")
                 }
+                .buttonStyle(ZenGhostButtonStyle())
                 .disabled(!model.enabled(AppRules.BTN_REPLAY_OUTGOING))
                 .accessibilityHint("Повторить последнюю фразу в звонок")
                 VoiceGenderSwitch(lang: model.callLanguage)
                 Spacer(minLength: 0)
             }
-            Divider().padding(.horizontal, 22)
+            ZenHairline(axis: .horizontal).padding(.horizontal, 22)
             TranscriptList(lines: model.outgoingLines, partial: model.outgoingPartial, fontSize: model.fontSize,
                            emptyIcon: "mic",
                            emptyTitle: "Здесь будет ваш перевод",
                            emptyText: model.outgoingMode == .pushToTalk
                                ? "Держите \(model.pttKey.short) и говорите по-русски — собеседники услышат \(targetWord)."
                                : "Говорите по-русски — собеседники услышат \(targetWord).",
-                           marker: { model.lineMarker($0) })
+                           marker: { model.lineMarker($0) }, isOutgoing: true)
             OutgoingFooter()
         }
     }
@@ -363,6 +389,7 @@ private struct OutgoingColumn: View {
 
 private struct OutgoingFooter: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.zenPalette) private var palette
 
     var body: some View {
         @Bindable var model = model
@@ -373,12 +400,12 @@ private struct OutgoingFooter: View {
                                                    running: model.isRunning, hasBlackHole: model.blackHoleDevice != nil) {
                     case AppRules.OUTSTATUS_PAUSED:
                         Label("На паузе: микрофон не слушается", systemImage: "pause.circle.fill")
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(palette.gold)
                     case AppRules.OUTSTATUS_SPEAKING:
-                        SpeakingBadge(text: "Говорит в звонок", tint: .green)
+                        SpeakingBadge(text: "Говорит в звонок", tint: palette.accent)
                     case AppRules.OUTSTATUS_NO_BLACKHOLE:
                         Label("Нет BlackHole: голос не идёт в звонок", systemImage: "speaker.slash")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(palette.desc)
                     default:
                         EmptyView()
                     }
@@ -388,18 +415,16 @@ private struct OutgoingFooter: View {
                 Toggle(isOn: Binding(get: { model.ownVoice }, set: { _ in model.toggleOwnVoice() })) {
                     Label("Свой голос", systemImage: "person.wave.2")
                 }
-                .toggleStyle(.button)
+                .toggleStyle(ZenPillToggleStyle(activeColor: palette.gold))
                 .controlSize(.large)
-                .tint(OwnVoiceBar.amber)
                 .fixedSize()
                 .disabled(!model.ownVoiceAvailable)
                 .accessibilityHint("Выключить перевод и говорить в звонок своим голосом (⇧⌘V)")
                 Toggle(isOn: $model.voicePaused) {
                     Label("Пауза голоса в звонок", systemImage: model.voicePaused ? "pause.circle.fill" : "pause.circle")
                 }
-                .toggleStyle(.button)
+                .toggleStyle(ZenPillToggleStyle(activeColor: palette.gold))
                 .controlSize(.large)
-                .tint(.orange)
                 .fixedSize()
                 .accessibilityHint("Не слушать микрофон и не говорить в звонок (⇧⌘P)")
             }
@@ -421,6 +446,7 @@ private struct OutgoingFooter: View {
 /// without the talk key (TextRules, TranslationLane.speakText). ↩ types a new line, ⌘↩ says the text.
 private struct TextComposer: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.zenPalette) private var palette
     @State private var draft = ""
     @FocusState private var focused: Bool
 
@@ -431,6 +457,7 @@ private struct TextComposer: View {
             HStack(alignment: .bottom, spacing: 8) {
                 TextEditor(text: $draft)
                     .font(.body)
+                    .foregroundStyle(palette.text)
                     .scrollContentBackground(.hidden)
                     .focused($focused)
                     .frame(height: 54)
@@ -438,22 +465,34 @@ private struct TextComposer: View {
                         if draft.isEmpty {
                             Text("Вставьте или напишите текст по-русски — Ponte переведёт и скажет его в звонок (⌘↩)")
                                 .font(.body)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(palette.muted)
                                 .padding(.leading, 5)
                                 .allowsHitTesting(false)
                         }
                     }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.04)))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(focused ? Color.green.opacity(0.7) : Color.primary.opacity(0.15)))
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(focused ? palette.paneHot : palette.paneRest)
+                    )
+                    .overlay(alignment: .bottom) {
+                        if focused {
+                            Rectangle()
+                                .fill(palette.accent)
+                                .frame(height: 1.5)
+                                .padding(.horizontal, 6)
+                        }
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(palette.increaseContrast ? palette.rim : Color.clear, lineWidth: 1)
+                    )
                     .accessibilityLabel("Текст для звонка")
                 Button(action: send) {
                     Label("Сказать", systemImage: "paperplane.fill")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.green)
+                .buttonStyle(ZenActionButtonStyle())
                 .controlSize(.large)
                 .disabled(!TextRules.sayEnabled(check: check))
                 .keyboardShortcut(model.commandReturnShortcut(TextRules.CMDRET_SAY))
@@ -462,7 +501,7 @@ private struct TextComposer: View {
             if let text = noteText(note) {
                 Text(text)
                     .font(.caption)
-                    .foregroundStyle(note == TextRules.NOTE_TOO_LONG ? Color.orange : Color.secondary)
+                    .foregroundStyle(note == TextRules.NOTE_TOO_LONG ? palette.gold : palette.desc)
             }
         }
         .onChange(of: focused) { model.textFieldFocused = focused }
@@ -495,6 +534,7 @@ extension AppModel {
 
 private struct PushToTalkPad: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.zenPalette) private var palette
 
     var body: some View {
         let held = model.talkKeyHeld
@@ -502,21 +542,27 @@ private struct PushToTalkPad: View {
             HStack(spacing: 12) {
                 Image(systemName: held ? "mic.fill" : "mic")
                     .font(.title2)
-                    .foregroundStyle(held ? .white : .green)
+                    .foregroundStyle(held ? palette.accentInk : palette.accent)
                     .symbolEffect(.pulse, isActive: held)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(held ? "Говорите — идёт запись" : "Держите \(model.pttKey.short) или нажмите и держите здесь")
                         .fontWeight(.medium)
                     Text("Отпустите — фраза уйдёт в звонок")
                         .font(.caption)
-                        .foregroundStyle(held ? .white.opacity(0.8) : .secondary)
+                        .foregroundStyle(held ? palette.accentInk.opacity(0.82) : palette.desc)
                 }
-                .foregroundStyle(held ? .white : .primary)
+                .foregroundStyle(held ? palette.accentInk : palette.text)
                 Spacer()
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(held ? Color.green : Color.green.opacity(0.1)))
+            .background(
+                RoundedRectangle(cornerRadius: CGFloat(AppRules.ZEN_RADIUS_CARD), style: .continuous)
+                    .fill(held ? palette.accent : palette.accent.opacity(0.11))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: CGFloat(AppRules.ZEN_RADIUS_CARD), style: .continuous)
+                    .strokeBorder(palette.increaseContrast ? palette.rim : Color.clear, lineWidth: 1)
+            )
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { _ in if model.enabled(AppRules.BTN_TALK_PAD) { model.setTalkKey(true) } }
@@ -531,7 +577,7 @@ private struct PushToTalkPad: View {
                         .buttonStyle(.link)
                 }
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.desc)
             }
         }
     }
@@ -553,11 +599,11 @@ private struct SpeakingBadge: View {
     }
 }
 
-/// «Свой голос» is on: the microphone goes into the call as it is. Amber, in place of the push-to-talk bar.
+/// «Свой голос» is on: the microphone goes into the call as it is. Gold, in place of the push-to-talk bar.
 private struct OwnVoiceBar: View {
     static let notice = "Сейчас вас слышно своим голосом — перевод выключен"
-    static let amber = Color(red: 1.0, green: 0.69, blue: 0.0)
     @Environment(AppModel.self) private var model
+    @Environment(\.zenPalette) private var palette
 
     var body: some View {
         HStack(spacing: 12) {
@@ -572,11 +618,12 @@ private struct OwnVoiceBar: View {
             }
             Spacer()
             Button("Вернуть перевод") { model.toggleOwnVoice() }
+                .buttonStyle(ZenActionButtonStyle(tint: .black, ink: palette.gold))
                 .controlSize(.large)
         }
         .foregroundStyle(.black)
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Self.amber))
+        .background(RoundedRectangle(cornerRadius: CGFloat(AppRules.ZEN_RADIUS_CARD), style: .continuous).fill(palette.gold))
         .accessibilityElement(children: .combine)
     }
 }
@@ -585,11 +632,12 @@ private struct OwnVoiceBar: View {
 /// «Звук ▾»: the output where the owner hears the call and the Russian voice.
 private struct HearMenu: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.zenPalette) private var palette
 
     var body: some View {
         HStack(spacing: 6) {
             Text("Звук")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.desc)
                 .fixedSize()
             Picker("Звук", selection: Binding(get: { model.hearOutputUID }, set: { model.setHearOutput(uid: $0) })) {
                 if !model.hearOutputs.contains(where: { $0.uid == model.hearOutputUID }) {
@@ -601,6 +649,7 @@ private struct HearMenu: View {
             }
             .pickerStyle(.menu)
             .labelsHidden()
+            .frame(maxWidth: 195)
             .fixedSize()
             .accessibilityHint("Куда идёт звук Meet и русский перевод: наушники, динамики Мака или другое устройство")
         }
@@ -617,11 +666,14 @@ private struct HearMenu: View {
 private struct VoiceGenderSwitch: View {
     let lang: Lang
     @Environment(AppModel.self) private var model
+    @Environment(\.zenPalette) private var palette
 
     var body: some View {
         HStack(spacing: 6) {
             Text("Голос")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.desc)
+                .lineLimit(1)
+                .fixedSize()
             Picker("Голос", selection: Binding(get: { model.voiceGender(lang) },
                                                set: { model.setVoiceGender($0, lang) })) {
                 Text("Ж").tag(SpeechRules.genderFemale)
