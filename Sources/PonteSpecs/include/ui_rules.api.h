@@ -100,6 +100,12 @@
 static const uint8_t UI_ROW_TEXT[18] = { 115, 121, 115, 116, 101, 109, 97, 112, 112, 58, 121, 101, 115, 116, 114, 117, 101, 49 };
 static const uint32_t UI_ROW_OFFSETS[5] = { 0, 6, 10, 13, 17 };
 static const uint32_t UI_ROW_LENGTHS[5] = { 6, 4, 3, 4, 1 };
+#define UI_BH_MISSING 0
+#define UI_BH_NEEDS_RELOAD 1
+#define UI_BH_READY 2
+#define UI_BHA_NONE 0
+#define UI_BHA_INSTALL_AND_RELOAD 1
+#define UI_BHA_RELOAD_ONLY 2
 #define UI_DEFAULT_TRANSLATOR 0
 #define UI_DEFAULT_SPEAK_RUSSIAN 1
 #define UI_DEFAULT_OVERLAY_VISIBLE 0
@@ -209,6 +215,9 @@ int32_t ui_source_light(int32_t run_state, bool lane_active, int32_t tap_status,
 int32_t ui_mic_light(int32_t run_state, bool lane_active, int32_t mic_status, int64_t ms_since_start, int64_t ms_since_listen, int64_t ms_since_buffer);
 int32_t ui_capture_check_light(int32_t tap_status, bool frames_seen, bool signal_seen);
 int32_t ui_blackhole_light(bool found);
+int32_t ui_blackhole_state(bool found, bool driver_on_disk);
+int32_t ui_blackhole_state_light(int32_t state);
+int32_t ui_blackhole_action(int32_t state, bool busy);
 int32_t ui_models_light(int32_t run_state, bool ever_started, int32_t lanes_started, int32_t lanes_failed);
 int32_t ui_latency_color(int64_t ms);
 int32_t ui_source_section(bool is_known_call_app, bool is_playing_audio);
@@ -268,6 +277,7 @@ bool ui_hear_pick_clears_headphones(bool has_saved);
 bool ui_hear_pick_failed(bool system_is_picked);
 bool ui_listener_tick_reads_devices(bool sheet_open);
 bool ui_packs_banner_clears(bool shown, int32_t translators_failed);
+bool ui_blackhole_banner_clears(bool shown, bool has_call_output);
 int32_t ui_peer_notes(bool peer_on, bool running, bool headphones_like);
 /* Function bodies: see the full header. */
 #endif

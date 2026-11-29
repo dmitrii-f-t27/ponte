@@ -335,6 +335,7 @@ private final class InputCapture {
         listen(deviceID, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, AudioRules.micEventFormat)
         listen(deviceID, kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeInput, AudioRules.micEventFormat)
         listen(deviceID, kAudioDevicePropertyDeviceIsRunning, kAudioObjectPropertyScopeGlobal, AudioRules.micEventRunning)
+        listen(HAL.system, kAudioHardwarePropertyServiceRestarted, kAudioObjectPropertyScopeGlobal, AudioRules.micEventAlive)
         if followsDefault {
             listen(HAL.system, kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, AudioRules.micEventDefaultInput)
         }

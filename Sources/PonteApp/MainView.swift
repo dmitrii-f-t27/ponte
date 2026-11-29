@@ -218,8 +218,16 @@ private struct StatusRow: View {
                        level: model.micLevel, help: model.micDevice?.name ?? "Системный микрофон")
             StatusChip(title: "BlackHole", systemImage: "cable.connector",
                        check: model.blackHoleCheck,
-                       help: model.blackHoleDevice == nil ? "BlackHole не установлен: голос не попадёт в звонок"
-                                                          : "Голос в звонок идёт через \(model.blackHoleDevice?.name ?? "")")
+                       help: {
+                           switch model.blackHoleState {
+                           case AppRules.BH_READY:
+                               return "Голос в звонок идёт через \(model.blackHoleDevice?.name ?? "")"
+                           case AppRules.BH_NEEDS_RELOAD:
+                               return "BlackHole установлен, но нужно перезапустить звук macOS (откройте мастер настройки)"
+                           default:
+                               return "BlackHole не установлен: голос не попадёт в звонок"
+                           }
+                       }())
             StatusChip(title: "Модели", systemImage: "cpu", check: model.modelsCheck,
                        help: "Распознавание и перевод на устройстве")
             StatusChip(title: "Задержка", systemImage: "timer", check: .unknown,

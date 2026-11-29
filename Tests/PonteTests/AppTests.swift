@@ -1280,3 +1280,63 @@ private typealias R = AppRules
     #expect(model.outgoingColumnTitle == "Я → по-португальски")
     #expect(model.currentTestPhrase == AppModel.testPhrase)
 }
+
+// MARK: - BlackHole reload & dynamic player attach (0.1.19)
+
+@Test func rulesBlackHoleStatesAndActions() {
+    #expect(R.blackHoleState(found: true, driverOnDisk: false) == R.BH_READY)
+    #expect(R.blackHoleState(found: true, driverOnDisk: true) == R.BH_READY)
+    #expect(R.blackHoleState(found: false, driverOnDisk: true) == R.BH_NEEDS_RELOAD)
+    #expect(R.blackHoleState(found: false, driverOnDisk: false) == R.BH_MISSING)
+
+    #expect(R.blackHoleStateLight(state: R.BH_READY) == R.LIGHT_OK)
+    #expect(R.blackHoleStateLight(state: R.BH_NEEDS_RELOAD) == R.LIGHT_WARN)
+    #expect(R.blackHoleStateLight(state: R.BH_MISSING) == R.LIGHT_BAD)
+
+    #expect(R.blackHoleAction(state: R.BH_MISSING, busy: false) == R.BHA_INSTALL_AND_RELOAD)
+    #expect(R.blackHoleAction(state: R.BH_NEEDS_RELOAD, busy: false) == R.BHA_RELOAD_ONLY)
+    #expect(R.blackHoleAction(state: R.BH_READY, busy: false) == R.BHA_NONE)
+    #expect(R.blackHoleAction(state: R.BH_MISSING, busy: true) == R.BHA_NONE)
+    #expect(R.blackHoleBannerClears(shown: true, hasCallOutput: true))
+    #expect(!R.blackHoleBannerClears(shown: true, hasCallOutput: false))
+    #expect(!R.blackHoleBannerClears(shown: false, hasCallOutput: true))
+}
+
+@MainActor @Test func outgoingLaneAttachesPlayerAfterStartWithoutBlackHole() async throws {
+    let clock = AppTestClock()
+    let source = AppTestSource()
+    let translator = AppTestTranslator()
+    translator.clock = clock
+    let synth = AppTestSynth()
+    let box = AppTestBox()
+    let lane = TranslationLane(direction: .outgoing, source: source,
+                               makeTranscriber: {
+                                   let t = AppTestTranscriber(language: .ru)
+                                   box.items.append(t)
+                                   return t
+                               },
+                               translator: translator, synth: synth, player: nil,
+                               mode: .pushToTalk, speechOutputEnabled: true, clock: clock.function)
+    var translated: [ConversationLine] = []
+    lane.onEvent = {
+        if case .translated(let line) = $0 { translated.append(line) }
+    }
+    try await lane.start()
+
+    lane.speakText("Привет")
+    try await appTestWait("first line translated without player") { translated.count == 1 }
+
+    let player = AppTestPlayer()
+    lane.setPlayer(player)
+    #expect(player.prepareCount == 1)
+
+    lane.speakText("Как дела?")
+    try await appTestWait("second phrase plays on attached player") { player.played.count == 1 }
+    #expect(player.played.map(synth.label) == ["T(Как дела?)"])
+
+    lane.setOwnVoice(true)
+    source.push(seconds: 0.05, amplitude: 0.4)
+    try await appTestWait("live relay streams after setPlayer") { !player.streamed.isEmpty }
+    #expect(player.stopCount >= 1)
+    await lane.stop()
+}

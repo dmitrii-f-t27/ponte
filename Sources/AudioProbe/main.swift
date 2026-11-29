@@ -272,6 +272,8 @@ func cmdDevices() {
     print("suggested mic: \(catalog.suggestedMic()?.name ?? "none");  suggested listen output: \(catalog.suggestedListenOutput()?.name ?? "none")")
     if let bh = BlackHoleCheck.find(in: catalog) {
         print("BlackHole: found \(bh.name) [\(bh.id)]")
+    } else if BlackHoleCheck.isDriverOnDisk() {
+        print("BlackHole: driver installed on disk, reload coreaudiod (\(BlackHoleCheck.reloadCommand))")
     } else {
         print("BlackHole: not installed (\(BlackHoleCheck.installCommand))")
     }

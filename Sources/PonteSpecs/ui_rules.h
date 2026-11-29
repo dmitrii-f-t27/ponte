@@ -104,6 +104,12 @@
 static const uint8_t UI_ROW_TEXT[18] = { 115, 121, 115, 116, 101, 109, 97, 112, 112, 58, 121, 101, 115, 116, 114, 117, 101, 49 };
 static const uint32_t UI_ROW_OFFSETS[5] = { 0, 6, 10, 13, 17 };
 static const uint32_t UI_ROW_LENGTHS[5] = { 6, 4, 3, 4, 1 };
+#define UI_BH_MISSING 0
+#define UI_BH_NEEDS_RELOAD 1
+#define UI_BH_READY 2
+#define UI_BHA_NONE 0
+#define UI_BHA_INSTALL_AND_RELOAD 1
+#define UI_BHA_RELOAD_ONLY 2
 #define UI_DEFAULT_TRANSLATOR 0
 #define UI_DEFAULT_SPEAK_RUSSIAN 1
 #define UI_DEFAULT_OVERLAY_VISIBLE 0
@@ -215,6 +221,9 @@ int32_t ui_source_light(int32_t run_state, bool lane_active, int32_t tap_status,
 int32_t ui_mic_light(int32_t run_state, bool lane_active, int32_t mic_status, int64_t ms_since_start, int64_t ms_since_listen, int64_t ms_since_buffer);
 int32_t ui_capture_check_light(int32_t tap_status, bool frames_seen, bool signal_seen);
 int32_t ui_blackhole_light(bool found);
+int32_t ui_blackhole_state(bool found, bool driver_on_disk);
+int32_t ui_blackhole_state_light(int32_t state);
+int32_t ui_blackhole_action(int32_t state, bool busy);
 int32_t ui_models_light(int32_t run_state, bool ever_started, int32_t lanes_started, int32_t lanes_failed);
 int32_t ui_latency_color(int64_t ms);
 int32_t ui_source_section(bool is_known_call_app, bool is_playing_audio);
@@ -274,6 +283,7 @@ bool ui_hear_pick_clears_headphones(bool has_saved);
 bool ui_hear_pick_failed(bool system_is_picked);
 bool ui_listener_tick_reads_devices(bool sheet_open);
 bool ui_packs_banner_clears(bool shown, int32_t translators_failed);
+bool ui_blackhole_banner_clears(bool shown, bool has_call_output);
 int32_t ui_peer_notes(bool peer_on, bool running, bool headphones_like);
 
 /* -------------------------------------------------------
@@ -430,6 +440,39 @@ int32_t ui_blackhole_light(bool found) {
         return UI_LIGHT_OK;
     }
     return UI_LIGHT_BAD;
+}
+
+int32_t ui_blackhole_state(bool found, bool driver_on_disk) {
+    if (found) {
+        return UI_BH_READY;
+    }
+    if (driver_on_disk) {
+        return UI_BH_NEEDS_RELOAD;
+    }
+    return UI_BH_MISSING;
+}
+
+int32_t ui_blackhole_state_light(int32_t state) {
+    if ((state == UI_BH_READY)) {
+        return UI_LIGHT_OK;
+    }
+    if ((state == UI_BH_NEEDS_RELOAD)) {
+        return UI_LIGHT_WARN;
+    }
+    return UI_LIGHT_BAD;
+}
+
+int32_t ui_blackhole_action(int32_t state, bool busy) {
+    if (busy) {
+        return UI_BHA_NONE;
+    }
+    if ((state == UI_BH_MISSING)) {
+        return UI_BHA_INSTALL_AND_RELOAD;
+    }
+    if ((state == UI_BH_NEEDS_RELOAD)) {
+        return UI_BHA_RELOAD_ONLY;
+    }
+    return UI_BHA_NONE;
 }
 
 int32_t ui_models_light(int32_t run_state, bool ever_started, int32_t lanes_started, int32_t lanes_failed) {
@@ -972,6 +1015,10 @@ bool ui_packs_banner_clears(bool shown, int32_t translators_failed) {
     return (shown && (translators_failed == 0));
 }
 
+bool ui_blackhole_banner_clears(bool shown, bool has_call_output) {
+    return (shown && has_call_output);
+}
+
 int32_t ui_peer_notes(bool peer_on, bool running, bool headphones_like) {
     int32_t notes = 0;
     if ((peer_on == false)) {
@@ -1511,6 +1558,27 @@ void test_ui_moved_out_of_swift(void) {
     assert((ui_peer_notes(true, true, true) == 0));
 }
 
+void test_ui_blackhole_reload_rules(void) {
+    assert((ui_blackhole_state(true, false) == UI_BH_READY));
+    assert((ui_blackhole_state(true, true) == UI_BH_READY));
+    assert((ui_blackhole_state(false, true) == UI_BH_NEEDS_RELOAD));
+    assert((ui_blackhole_state(false, false) == UI_BH_MISSING));
+    assert((ui_blackhole_state_light(UI_BH_READY) == UI_LIGHT_OK));
+    assert((ui_blackhole_state_light(UI_BH_NEEDS_RELOAD) == UI_LIGHT_WARN));
+    assert((ui_blackhole_state_light(UI_BH_MISSING) == UI_LIGHT_BAD));
+    assert((ui_blackhole_state_light(-1) == UI_LIGHT_BAD));
+    assert((ui_blackhole_action(UI_BH_MISSING, false) == UI_BHA_INSTALL_AND_RELOAD));
+    assert((ui_blackhole_action(UI_BH_NEEDS_RELOAD, false) == UI_BHA_RELOAD_ONLY));
+    assert((ui_blackhole_action(UI_BH_READY, false) == UI_BHA_NONE));
+    assert((ui_blackhole_action(UI_BH_MISSING, true) == UI_BHA_NONE));
+    assert((ui_blackhole_action(UI_BH_NEEDS_RELOAD, true) == UI_BHA_NONE));
+    assert((ui_blackhole_action(-1, false) == UI_BHA_NONE));
+    assert((ui_blackhole_banner_clears(false, false) == false));
+    assert((ui_blackhole_banner_clears(false, true) == false));
+    assert((ui_blackhole_banner_clears(true, false) == false));
+    assert((ui_blackhole_banner_clears(true, true) == true));
+}
+
 
 /* -------------------------------------------------------
    Test runner (compile with -DT27_TEST_MAIN to execute)
@@ -1526,7 +1594,8 @@ int main(void) {
     test_ui_mic_light_gate();
     test_ui_checklist();
     test_ui_moved_out_of_swift();
-    printf("All %d tests passed.\n", 7);
+    test_ui_blackhole_reload_rules();
+    printf("All %d tests passed.\n", 8);
     return 0;
 }
 #endif /* T27_TEST_MAIN */

@@ -464,6 +464,35 @@ enum AppRulesLegacy {
 
     static func blackHoleLight(found: Bool) -> Int32 { found ? LIGHT_OK : LIGHT_BAD }
 
+    static let BH_MISSING: Int32 = 0
+    static let BH_NEEDS_RELOAD: Int32 = 1
+    static let BH_READY: Int32 = 2
+    static let BHA_NONE: Int32 = 0
+    static let BHA_INSTALL_AND_RELOAD: Int32 = 1
+    static let BHA_RELOAD_ONLY: Int32 = 2
+
+    static func blackHoleState(found: Bool, driverOnDisk: Bool) -> Int32 {
+        if found { return BH_READY }
+        return driverOnDisk ? BH_NEEDS_RELOAD : BH_MISSING
+    }
+
+    static func blackHoleStateLight(state: Int32) -> Int32 {
+        switch state {
+        case BH_READY: return LIGHT_OK
+        case BH_NEEDS_RELOAD: return LIGHT_WARN
+        default: return LIGHT_BAD
+        }
+    }
+
+    static func blackHoleAction(state: Int32, busy: Bool) -> Int32 {
+        if busy { return BHA_NONE }
+        switch state {
+        case BH_MISSING: return BHA_INSTALL_AND_RELOAD
+        case BH_NEEDS_RELOAD: return BHA_RELOAD_ONLY
+        default: return BHA_NONE
+        }
+    }
+
     /// Models (transcribers + translator) light, from the last start attempt.
     static func modelsLight(runState: Int32, everStarted: Bool, lanesStarted: Int32, lanesFailed: Int32) -> Int32 {
         if runState == RUN_STARTING { return LIGHT_BUSY }
@@ -1099,6 +1128,7 @@ extension AppRulesLegacy {
     static func hearPickClearsHeadphones(hasSaved: Bool) -> Bool { hasSaved }
     /// New 2026-10-15: the packs banner went only when closed by hand.
     static func packsBannerClears(shown: Bool, translatorsFailed: Int32) -> Bool { shown && translatorsFailed == 0 }
+    static func blackHoleBannerClears(shown: Bool, hasCallOutput: Bool) -> Bool { shown && hasCallOutput }
     static func hearPickFailed(systemIsPicked: Bool) -> Bool { !systemIsPicked }
     static func listenerTickReadsDevices(sheetOpen: Bool) -> Bool { sheetOpen }
     /// PeerPanel: `peerOn && !isRunning`, `peerOn && !headphonesLike`.

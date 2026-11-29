@@ -262,6 +262,34 @@ pub fn ui_blackhole_light(found: bool) -> i32 {
     return UI_LIGHT_BAD;
 }
 
+; BlackHole readiness states and 1-click setup actions (since 0.1.19).
+pub const UI_BH_MISSING : i32 = 0;
+pub const UI_BH_NEEDS_RELOAD : i32 = 1;
+pub const UI_BH_READY : i32 = 2;
+
+pub const UI_BHA_NONE : i32 = 0;
+pub const UI_BHA_INSTALL_AND_RELOAD : i32 = 1;
+pub const UI_BHA_RELOAD_ONLY : i32 = 2;
+
+pub fn ui_blackhole_state(found: bool, driver_on_disk: bool) -> i32 {
+    if (found) { return UI_BH_READY; }
+    if (driver_on_disk) { return UI_BH_NEEDS_RELOAD; }
+    return UI_BH_MISSING;
+}
+
+pub fn ui_blackhole_state_light(state: i32) -> i32 {
+    if (state == UI_BH_READY) { return UI_LIGHT_OK; }
+    if (state == UI_BH_NEEDS_RELOAD) { return UI_LIGHT_WARN; }
+    return UI_LIGHT_BAD;
+}
+
+pub fn ui_blackhole_action(state: i32, busy: bool) -> i32 {
+    if (busy) { return UI_BHA_NONE; }
+    if (state == UI_BH_MISSING) { return UI_BHA_INSTALL_AND_RELOAD; }
+    if (state == UI_BH_NEEDS_RELOAD) { return UI_BHA_RELOAD_ONLY; }
+    return UI_BHA_NONE;
+}
+
 ; modelsLight: transcribers and translator, from the last start attempt.
 pub fn ui_models_light(run_state: i32, ever_started: bool, lanes_started: i32, lanes_failed: i32) -> i32 {
     if (run_state == UI_RUN_STARTING) { return UI_LIGHT_BUSY; }
@@ -842,6 +870,11 @@ pub fn ui_packs_banner_clears(shown: bool, translators_failed: i32) -> bool {
     return shown and translators_failed == 0;
 }
 
+; Clears BAN_NO_BLACKHOLE automatically when a call output device appears (e.g. after coreaudiod reload).
+pub fn ui_blackhole_banner_clears(shown: bool, has_call_output: bool) -> bool {
+    return shown and has_call_output;
+}
+
 ; The Russians' panel notes (PEERNOTE_* bits): the call is not running (the others hear the owner after "Start");
 ; no headphones (his voice goes to them only while the key is held).
 pub const UI_PEERNOTE_NOT_RUNNING : i32 = 1;
@@ -1355,4 +1388,28 @@ test ui_moved_out_of_swift {
     assert ui_peer_notes(true, true, false) == UI_PEERNOTE_SPEAKERS;
     assert ui_peer_notes(true, false, false) == UI_PEERNOTE_NOT_RUNNING | UI_PEERNOTE_SPEAKERS;
     assert ui_peer_notes(true, true, true) == 0;
+}
+
+test ui_blackhole_reload_rules {
+    assert ui_blackhole_state(true, false) == UI_BH_READY;
+    assert ui_blackhole_state(true, true) == UI_BH_READY;
+    assert ui_blackhole_state(false, true) == UI_BH_NEEDS_RELOAD;
+    assert ui_blackhole_state(false, false) == UI_BH_MISSING;
+
+    assert ui_blackhole_state_light(UI_BH_READY) == UI_LIGHT_OK;
+    assert ui_blackhole_state_light(UI_BH_NEEDS_RELOAD) == UI_LIGHT_WARN;
+    assert ui_blackhole_state_light(UI_BH_MISSING) == UI_LIGHT_BAD;
+    assert ui_blackhole_state_light(-1) == UI_LIGHT_BAD;
+
+    assert ui_blackhole_action(UI_BH_MISSING, false) == UI_BHA_INSTALL_AND_RELOAD;
+    assert ui_blackhole_action(UI_BH_NEEDS_RELOAD, false) == UI_BHA_RELOAD_ONLY;
+    assert ui_blackhole_action(UI_BH_READY, false) == UI_BHA_NONE;
+    assert ui_blackhole_action(UI_BH_MISSING, true) == UI_BHA_NONE;
+    assert ui_blackhole_action(UI_BH_NEEDS_RELOAD, true) == UI_BHA_NONE;
+    assert ui_blackhole_action(-1, false) == UI_BHA_NONE;
+
+    assert ui_blackhole_banner_clears(false, false) == false;
+    assert ui_blackhole_banner_clears(false, true) == false;
+    assert ui_blackhole_banner_clears(true, false) == false;
+    assert ui_blackhole_banner_clears(true, true) == true;
 }

@@ -405,6 +405,22 @@ enum AudioRulesLegacy {
     /// BlackHole by name: contains "blackhole" (ASCII case-insensitive).
     static func isBlackHole(name: String) -> Bool { containsCI(name, "blackhole") }
 
+    static func isBlackHoleDriver(name: String) -> Bool {
+        let u = Array(name.utf8)
+        let suffix = Array(".driver".utf8)
+        guard u.count > suffix.count else { return false }
+        let tail = String(decoding: u[(u.count - suffix.count)..<u.count], as: UTF8.self)
+        return tail.lowercased() == ".driver" && isBlackHole(name: name)
+    }
+
+    static func hasBlackHoleDriver(entries: [String]) -> Bool {
+        entries.contains(where: isBlackHoleDriver(name:))
+    }
+
+    static func blackHolePkgOK(sizeBytes: Int, shaMatches: Bool, sigOK: Bool) -> Bool {
+        sizeBytes == 103021 && shaMatches && sigOK
+    }
+
     static func isPonteAggregate(uid: String) -> Bool { uid.utf8.starts(with: ponteAggregateUIDPrefix.utf8) }
 
     /// Classifies a device. Order: Ponte aggregate (uid prefix) → BlackHole (name) → transport type.

@@ -217,6 +217,9 @@ final class AppModel {
     var audioApps: [AudioApp] = []
     var defaultOutput: AudioDevice?
     var blackHoleDevice: AudioDevice?
+    var blackHoleDriverOnDisk = false
+    var reloadingCoreAudio = false
+    var reloadCoreAudioError: String?
     var accessibilityGranted = PushToTalkMonitor.hasGlobalPermission
     /// The owner listens on a loudspeaker (built-in or display speakers, AirPlay):
     /// AudioRules.echoRisk of the listening device is echoSpeaker. Shows «наденьте наушники».
@@ -486,6 +489,9 @@ final class AppModel {
                 self?.refreshDevices()
             }
         }
+        devicesObserver = deviceCatalog.observeDevices { [weak self] in
+            MainActor.assumeIsolated { self?.refreshCatalogs() }
+        }
     }
 
     /// Called when the main window appears (windows can be created). Runs once.
@@ -685,7 +691,11 @@ final class AppModel {
             + "запись системного звука: Системные настройки → Конфиденциальность и безопасность → Запись экрана и системного звука."
     }
 
-    var blackHoleCheck: Check { Check(light: AppRules.blackHoleLight(found: blackHoleDevice != nil)) }
+    var blackHoleState: Int32 {
+        AppRules.blackHoleState(found: blackHoleDevice != nil, driverOnDisk: blackHoleDriverOnDisk)
+    }
+
+    var blackHoleCheck: Check { Check(light: AppRules.blackHoleStateLight(state: blackHoleState)) }
 
     var modelsCheck: Check {
         Check(light: AppRules.modelsLightAll(runState: runState.code, everStarted: everStarted, lanesStarted: lanesStarted,
@@ -756,8 +766,9 @@ final class AppModel {
         audioApps = appCatalog.apps()
     }
 
-    /// Watches the Mac's system output (set up once in `init`).
+    /// Watches the Mac's system output and HAL device changes (set up once in `init`).
     @ObservationIgnored private var defaultOutputObserver: AnyObject?
+    @ObservationIgnored private var devicesObserver: AnyObject?
 
     /// The owner's ears are never the call's microphone (device_rules: dv_output_needs_rescue, owner 2026-10-14):
     /// when the system output becomes BlackHole or Ponte's tap, it moves at once to the headphones or the speakers.
@@ -776,6 +787,8 @@ final class AppModel {
     /// Devices, the default output, the call output, the headphone warning and the automatic microphone.
     private func refreshDevices() {
         rescueSystemOutput()
+        let onDisk = BlackHoleCheck.isDriverOnDisk()
+        if onDisk != blackHoleDriverOnDisk { blackHoleDriverOnDisk = onDisk }
         let listed = deviceCatalog.devices()
         if listed != devices { devices = listed }
         let output = deviceCatalog.defaultOutput()
@@ -786,8 +799,55 @@ final class AppModel {
         case AppRules.DEV_SAVED: callOutput = chosen
         default: callOutput = BlackHoleCheck.find(in: deviceCatalog)
         }
-        if callOutput != blackHoleDevice { blackHoleDevice = callOutput }
+        if callOutput != blackHoleDevice {
+            blackHoleDevice = callOutput
+            if isRunning && launch.outgoingSink == nil {
+                outgoingLane?.setPlayer(callOutput.map { DeviceAudioPlayer(device: $0) })
+            }
+        }
+        clearNoBlackHoleBannerIfReady()
         refreshSpeakerWarning()
+    }
+
+    private func clearNoBlackHoleBannerIfReady() {
+        let bhStep = WizardStep(code: AppRules.bannerStep(banner: AppRules.BAN_NO_BLACKHOLE))
+        let bhShown = banner != nil && banner?.action == bhStep.map { Banner.Action.openWizard($0) }
+        let hasCallOutput = AppRules.hasCallOutput(hasBlackHole: blackHoleDevice != nil, hasSink: launch.outgoingSink != nil)
+        if AppRules.blackHoleBannerClears(shown: bhShown, hasCallOutput: hasCallOutput) {
+            banner = nil
+        }
+    }
+
+    func reloadCoreAudio() async {
+        await performBlackHoleWork { await BlackHoleCheck.reloadCoreAudio() }
+    }
+
+    func runBlackHoleSetup() async {
+        switch AppRules.blackHoleAction(state: blackHoleState, busy: reloadingCoreAudio) {
+        case AppRules.BHA_INSTALL_AND_RELOAD:
+            await performBlackHoleWork { await BlackHoleCheck.installAndReload() }
+        case AppRules.BHA_RELOAD_ONLY:
+            await reloadCoreAudio()
+        default:
+            return
+        }
+    }
+
+    private func performBlackHoleWork(_ work: () async -> BlackHoleCheck.ReloadResult) async {
+        guard !reloadingCoreAudio else { return }
+        reloadingCoreAudio = true
+        reloadCoreAudioError = nil
+        let result = await work()
+        reloadingCoreAudio = false
+        switch result {
+        case .reloaded:
+            refreshCatalogs()
+            refreshListener()
+        case .cancelled:
+            break
+        case .failed(let message):
+            reloadCoreAudioError = message
+        }
     }
 
     // MARK: Checklist «Перед звонком»
@@ -807,7 +867,8 @@ final class AppModel {
                        listenDeviceName: listener.reader?.device.name,
                        listenDeviceKind: listener.reader?.deviceKind ?? AudioRules.kindUnknown,
                        listeningName: listeningDevice?.name, headphonesLike: headphonesLike,
-                       micName: micDevice?.name, micSource: micSource, pttKeyShort: pttKey.short)
+                       micName: micDevice?.name, micSource: micSource, pttKeyShort: pttKey.short,
+                       blackHoleDriverOnDisk: blackHoleDriverOnDisk)
     }
 
     var checklistItems: [ChecklistItem] { Checklist.items(checklistFacts) }
@@ -884,6 +945,7 @@ final class AppModel {
             let packsStep = WizardStep(code: AppRules.bannerStep(banner: AppRules.BAN_NO_PACKS))
             let packsShown = banner != nil && banner?.action == packsStep.map { Banner.Action.openWizard($0) }
             if AppRules.packsBannerClears(shown: packsShown, translatorsFailed: translatorsFailed) { banner = nil }
+            clearNoBlackHoleBannerIfReady()
         }
         // The silence banner follows the source light: it goes as soon as a non-zero sample turns the light OK.
         let next = silenceWarning.banner(after: banner, sourceLight: sourceCode, sourceName: activeSourceName)
@@ -1151,9 +1213,15 @@ final class AppModel {
                             action: step.map { .openWizard($0) }, actionTitle: "Открыть мастер")
         case AppRules.BAN_NO_BLACKHOLE:
             let langWord = activeCallLang == .enUS ? "на английский" : "на португальский"
-            banner = Banner(kind: kind,
-                            text: "BlackHole не найден: перевод \(langWord) виден здесь, но в звонок не идёт.",
-                            action: step.map { .openWizard($0) }, actionTitle: "Как установить")
+            if blackHoleState == AppRules.BH_NEEDS_RELOAD {
+                banner = Banner(kind: kind,
+                                text: "BlackHole установлен, но звуковая служба macOS ещё не перезапущена: перевод \(langWord) пока не идёт в звонок.",
+                                action: step.map { .openWizard($0) }, actionTitle: "Перезапустить звук")
+            } else {
+                banner = Banner(kind: kind,
+                                text: "BlackHole не найден: перевод \(langWord) виден здесь, но в звонок не идёт.",
+                                action: step.map { .openWizard($0) }, actionTitle: "Как установить")
+            }
         case AppRules.BAN_SPEAKERS:
             banner = Banner(kind: kind,
                             text: "Звук идёт в динамики Мака. Микрофон услышит собеседников — наденьте наушники.")
@@ -1198,6 +1266,14 @@ final class AppModel {
             try? await Task.sleep(for: .milliseconds(PeerRules.quitWaitMs))
         }
         await analysis.finishForQuit()   // an unsaved report to a file; one being written gets a short wait
+        if let defaultOutputObserver {
+            deviceCatalog.stopObserving(defaultOutputObserver)
+            self.defaultOutputObserver = nil
+        }
+        if let devicesObserver {
+            deviceCatalog.stopObserving(devicesObserver)
+            self.devicesObserver = nil
+        }
     }
 
     /// Apple on the device; Claude only when chosen and its key exists (then Apple is the fallback).

@@ -24,6 +24,8 @@ struct ChecklistFacts: Equatable {
     var micSource: Int32 = AppRules.MICSRC_SYSTEM
     /// The push-to-talk key, as the main window names it («правый ⌥»).
     var pttKeyShort = PTTKey.rightOption.short
+    /// Whether BlackHole `.driver` exists on disk while coreaudiod has not loaded it yet.
+    var blackHoleDriverOnDisk = false
 }
 
 /// One row of the checklist.
@@ -124,7 +126,11 @@ enum Checklist {
             return "\(app) слушает и BlackHole, и \(mic). Если собеседники слышат ваш русский голос, "
                 + "выберите в Meet микрофон «BlackHole 2ch»."
         case AppRules.LISTEN_NO_BLACKHOLE:
-            return "BlackHole не установлен — перевод не попадёт в звонок. Установите его: "
+            if facts.blackHoleDriverOnDisk {
+                return "BlackHole установлен, но звуковая служба macOS ещё не перезапущена — перевод не попадёт в звонок. "
+                    + "Перезапустите звук в приложении или командой: " + BlackHoleCheck.reloadCommand
+            }
+            return "BlackHole не установлен — перевод не попадёт в звонок. Установите его прямо здесь или командой: "
                 + BlackHoleCheck.installCommand
         default:
             return "Проверяем, кто слушает BlackHole…"
@@ -159,6 +165,11 @@ struct ChecklistView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(model.checklistItems) { ChecklistRow(item: $0) }
+                if model.listener.status == AudioRules.listenNoBlackHole && model.blackHoleState != AppRules.BH_READY {
+                    BlackHoleActionButton()
+                        .padding(.horizontal, 10)
+                        .padding(.top, 4)
+                }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
