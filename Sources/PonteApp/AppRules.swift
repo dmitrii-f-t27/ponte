@@ -683,6 +683,10 @@ enum AppRules {
                                    missingPacks: Int32, alreadyPrompted: Bool) -> Bool {
         ui_auto_downloads_packs(testMode, wizardShown, translatorChoice, missingPacks, alreadyPrompted)
     }
+    static func autoDownloadsNeuralVoice(testMode: Bool, runtimeAvailable: Bool, neuralReady: Bool,
+                                         busy: Bool, autoAttempted: Bool) -> Bool {
+        ui_auto_downloads_neural_voice(testMode, runtimeAvailable, neuralReady, busy, autoAttempted)
+    }
 
     static func showsLevel(light: Int32) -> Bool { ui_shows_level(light) }
     /// The microphone meter: a green light and a fresh buffer.

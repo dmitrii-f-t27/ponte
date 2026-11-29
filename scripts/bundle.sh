@@ -14,13 +14,18 @@ echo "==> swift build -c release"
 swift build -c release --package-path "$ROOT" --scratch-path "$SCRATCH" --product Ponte
 BIN_DIR="$(swift build -c release --package-path "$ROOT" --scratch-path "$SCRATCH" --show-bin-path)"
 
+echo "==> fetching sherpa-onnx shared libraries"
+"$ROOT/scripts/fetch-sherpa-onnx.sh"
+
 echo "==> assembling $APP"
 STAGE="$(mktemp -d /private/tmp/ponte-bundle.XXXXXX)"
 trap 'rm -rf "$STAGE"' EXIT
 STAGE_APP="$STAGE/Ponte.app"
 
-mkdir -p "$STAGE_APP/Contents/MacOS" "$STAGE_APP/Contents/Resources"
+mkdir -p "$STAGE_APP/Contents/MacOS" "$STAGE_APP/Contents/Resources" "$STAGE_APP/Contents/Frameworks"
 cp -X "$BIN_DIR/Ponte" "$STAGE_APP/Contents/MacOS/Ponte"
+cp -X "$ROOT/Vendor/sherpa-onnx/lib/libonnxruntime.dylib" "$STAGE_APP/Contents/Frameworks/libonnxruntime.dylib"
+cp -X "$ROOT/Vendor/sherpa-onnx/lib/libsherpa-onnx-c-api.dylib" "$STAGE_APP/Contents/Frameworks/libsherpa-onnx-c-api.dylib"
 cp -X "$ROOT/Resources/Info.plist" "$STAGE_APP/Contents/Info.plist"
 printf 'APPL????' > "$STAGE_APP/Contents/PkgInfo"
 if [[ -f "$ROOT/Resources/AppIcon.icns" ]]; then
@@ -45,14 +50,22 @@ if [[ -z "$IDENTITY" ]]; then
 fi
 ENTITLEMENTS="$ROOT/Resources/Ponte.entitlements"
 if [[ -n "$IDENTITY" ]]; then
+    for dylib in "$STAGE_APP/Contents/Frameworks/"*.dylib; do
+        [[ -e "$dylib" ]] || continue
+        codesign --force --timestamp=none --sign "$IDENTITY" "$dylib"
+    done
     echo "==> codesign with Apple Development identity $IDENTITY"
     codesign --force --options runtime --timestamp=none \
         --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$STAGE_APP"
 else
+    for dylib in "$STAGE_APP/Contents/Frameworks/"*.dylib; do
+        [[ -e "$dylib" ]] || continue
+        codesign --force --sign - "$dylib"
+    done
     echo "==> no Apple Development identity: ad-hoc signature (TCC may ask again after each rebuild)"
     codesign --force --options runtime --entitlements "$ENTITLEMENTS" --sign - "$STAGE_APP"
 fi
-codesign --verify --strict "$STAGE_APP"
+codesign --verify --deep --strict "$STAGE_APP"
 
 mkdir -p "$(dirname "$APP")"
 rm -rf "$APP"

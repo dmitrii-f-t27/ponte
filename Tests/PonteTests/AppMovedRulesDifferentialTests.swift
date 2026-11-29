@@ -398,6 +398,14 @@ private typealias L = AppRulesLegacy
                 }
             }
         }
+        for bits in 0..<32 {
+            let b = (0..<5).map { bits & (1 << $0) != 0 }
+            log.check(F.autoDownloadsNeuralVoice(testMode: b[0], runtimeAvailable: b[1], neuralReady: b[2],
+                                                 busy: b[3], autoAttempted: b[4]),
+                      L.autoDownloadsNeuralVoice(testMode: b[0], runtimeAvailable: b[1], neuralReady: b[2],
+                                                 busy: b[3], autoAttempted: b[4]),
+                      "autoNeural \(bits)")
+        }
         var modRng = DiffRandom(seed: 0x0120)
         for _ in 0..<20_000 {
             let run = modRng.int32(-1...5)

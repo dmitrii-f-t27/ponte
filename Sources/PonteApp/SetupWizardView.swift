@@ -429,6 +429,35 @@ struct SetupWizardView: View {
                 Label("Скачать все модели", systemImage: "arrow.down.circle")
             }
             .buttonStyle(.borderedProminent)
+            Divider()
+            HStack(spacing: 12) {
+                Image(systemName: "waveform.and.mic")
+                    .font(.title3)
+                    .frame(width: 28)
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Нейроголоса Supertonic 3 (EN, RU, PT-BR · 44 кГц)")
+                        .font(.callout.weight(.medium))
+                    if model.neuralVoicesReady {
+                        Text("Установлены — естественная озвучка в звонке и наушниках.")
+                            .font(.caption)
+                            .foregroundStyle(.green)
+                    } else if model.neuralVoicesDownloading {
+                        ProgressView(value: model.neuralVoicesProgress)
+                        Text("Загрузка в фоне: \(Int((model.neuralVoicesProgress * 100).rounded())) % (пока используется системный голос).")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text(model.neuralVoicesError ?? "Скачиваются автоматически (~123 МБ) и улучшают качество озвучки.")
+                            .font(.caption)
+                            .foregroundStyle(model.neuralVoicesError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                    }
+                }
+                Spacer()
+                if !model.neuralVoicesReady && !model.neuralVoicesDownloading && model.neuralRuntimeAvailable {
+                    Button("Скачать") { Task { await model.downloadNeuralVoices() } }
+                }
+            }
         }
         .onAppear {
             state.refreshPermissions()

@@ -167,6 +167,16 @@ C через `t27c gen-c`. Swift собирает факты, спрашивае
 (плюс кнопка «Скачать недостающие пакеты» и «Скачать сейчас» на баннере `BAN_NO_PACKS`), кликабельный `StatusChip`
 для «Модели» и «BlackHole» с прямым переходом к исправлению.
 
+0.1.21 (2026-11-29): нейросетевая озвучка Supertonic 3 (MIT, 44,1 кГц, 10 голосов `F1–F5` / `M1–M5`) для `en-US`, `ru-RU`
+и `pt-BR` через `sherpa-onnx v2.0.3` C API (`dlopen` с автоскачиванием ~123 МБ при первом запуске и полным fallback
+на `SystemSpeechSynth`). В `voice_rules.t27`: `VO_QUALITY_NEURAL`, `vo_supertonic_sid`, `vo_is_neural_voice`,
+`vo_neural_gender`, `vo_supertonic_preferred_index`, `vo_supertonic_threads`, `vo_supertonic_speed_milli`,
+`vo_use_neural_voice` и `vo_supertonic_archive_ok`; в `ui_rules.t27`: `ui_auto_downloads_neural_voice`. В `PonteSpeech`:
+`SupertonicRuntime`, `SupertonicModelStore`, `PonteSpeechSynth` и обновление `SpeechProbe`; в `PonteApp`: интеграция в
+`AppModel`, статус/загрузка/прослушивание голосов в `SettingsView` и неблокирующий статус в `SetupWizardView`. В сборке:
+`scripts/fetch-sherpa-onnx.sh`, `com.apple.security.cs.disable-library-validation` и подпись `Frameworks/*.dylib` в
+`bundle.sh` / `make-dmg.sh`.
+
 Swift-фасады: в каждом модуле один файл правил (`PonteAudio/AudioRules.swift`, `PonteSpeech/SpeechRules.swift`,
 `PonteApp/AppRules.swift`). Пока C не готов, фасад содержит чистый Swift. При сведении тела фасадов
 заменяются вызовами C из `PonteSpecs`, а Swift-версии уходят в тесты как оракул для сравнительных тестов (как в DiskBloom).

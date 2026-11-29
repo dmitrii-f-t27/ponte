@@ -393,4 +393,51 @@ private struct LegacyActivity {
         for i in -2...9 { for o in -2...9 { log.check(F.converterDownmixes(inputChannels: i, outputChannels: o), L.converterDownmixes(inputChannels: i, outputChannels: o), "\(i) \(o)") } }
         log.finish(minimumCases: 20_000)
     }
+
+    @Test func supertonicNeuralVoiceRules() {
+        let log = DiffLog("supertonicSid, isNeuralVoice, neuralGender, supertonicPreferredIndex, supertonicThreads, supertonicSpeedMilli, useNeuralVoice, supertonicArchiveOK")
+        var r = DiffRandom(seed: 0x0121)
+        let bools = [false, true]
+        var candidateIds = [
+            "ai.ponte.supertonic.", "ai.ponte.supertonic.F0", "ai.ponte.supertonic.F6", "ai.ponte.supertonic.M0",
+            "ai.ponte.supertonic.M6", "ai.ponte.supertonic.X1", "ai.ponte.supertonic.F3x", "com.apple.voice.compact.pt-BR.Luciana", "",
+            String(repeating: "a", count: 1100),
+        ]
+        for k in ["F", "M"] {
+            for n in 1...5 { candidateIds.append("ai.ponte.supertonic.\(k)\(n)") }
+        }
+        for id in candidateIds {
+            let utf8 = Array(id.utf8)
+            log.check(F.supertonicSid(identifierUTF8: utf8), L.supertonicSid(identifierUTF8: utf8), id)
+            log.check(F.isNeuralVoice(identifierUTF8: utf8), L.isNeuralVoice(identifierUTF8: utf8), id)
+        }
+        for sid in -5...15 {
+            log.check(F.neuralGender(sid: sid), L.neuralGender(sid: sid), "gender \(sid)")
+            log.check(F.supertonicPreferredIndex(sid: sid), L.supertonicPreferredIndex(sid: sid), "pref \(sid)")
+        }
+        for cores in -5...32 {
+            log.check(F.supertonicThreads(perfCores: cores), L.supertonicThreads(perfCores: cores), "threads \(cores)")
+        }
+        for a in bools {
+            for b in bools {
+                for c in bools {
+                    log.check(F.useNeuralVoice(neuralReady: a, savedEmpty: b, savedIsNeural: c),
+                              L.useNeuralVoice(neuralReady: a, savedEmpty: b, savedIsNeural: c), "use \(a) \(b) \(c)")
+                }
+            }
+        }
+        for size in [-1, 0, L.supertonicArchiveBytes - 1, L.supertonicArchiveBytes, L.supertonicArchiveBytes + 1] {
+            log.check(F.supertonicArchiveOK(bytes: size), L.supertonicArchiveOK(bytes: size), "bytes \(size)")
+        }
+        for _ in 0..<50_000 {
+            let percent = r.pick([r.int(-50...500), 100, 130, 0, Int.max / 4, Int.min / 4])
+            let base = r.pick([r.int(-50...1500), 500, 0, Int.max / 4, Int.min / 4])
+            log.check(F.supertonicSpeedMilli(ratePercent: percent, baseRateMilli: base),
+                      L.supertonicSpeedMilli(ratePercent: percent, baseRateMilli: base), "speed \(percent) \(base)")
+            let id = Array((r.pick(candidateIds) + r.text(maxPieces: 2)).utf8)
+            log.check(F.supertonicSid(identifierUTF8: id), L.supertonicSid(identifierUTF8: id), "rand id")
+            log.check(F.isNeuralVoice(identifierUTF8: id), L.isNeuralVoice(identifierUTF8: id), "rand neural")
+        }
+        log.finish(minimumCases: 60_000)
+    }
 }

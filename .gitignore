@@ -5,3 +5,4 @@
 fixtures/*.wav
 fixtures/*.aiff
 .claude/
+/Vendor/

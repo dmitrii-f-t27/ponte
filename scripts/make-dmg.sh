@@ -45,6 +45,10 @@ cleanup() {
 trap cleanup EXIT
 
 ditto --norsrc --noextattr --noacl "$APP" "$STAGE/Ponte.app"
+for dylib in "$STAGE/Ponte.app/Contents/Frameworks/"*.dylib; do
+    [ -e "$dylib" ] || continue
+    codesign --force --sign - "$dylib"
+done
 codesign --force --options runtime --entitlements "$ROOT/Resources/Ponte.entitlements" --sign - "$STAGE/Ponte.app"
 codesign --verify --deep --strict "$STAGE/Ponte.app"
 

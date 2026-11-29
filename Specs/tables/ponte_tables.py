@@ -106,6 +106,7 @@ SEGMENT_FIXTURES = [
 VOICE_WORDS = [
     ("ELOQUENCE", ".eloquence."),
     ("LEGACY", ".speech.synthesis.voice."),
+    ("SUPERTONIC_PREFIX", "ai.ponte.supertonic."),
 ]
 # VoiceRanking.preferredNames: the preferred voice names per language, best first.
 PREFERRED_VOICES_PT = ["Luciana", "Felipe", "Fernanda"]
@@ -123,6 +124,8 @@ UI_WORDS = [("SOURCE_SYSTEM", "system"), ("SOURCE_APP_PREFIX", "app:"), ("YES", 
 VOICE_FIXTURES = [
     ("EDDY", "com.apple.eloquence.pt-BR.Eddy"), ("BELLS", "com.apple.speech.synthesis.voice.Bells"),
     ("LUCIANA", "com.apple.voice.compact.pt-BR.Luciana"), ("EMPTY", ""),
+    ("SUPERTONIC_F3", "ai.ponte.supertonic.F3"), ("SUPERTONIC_M1", "ai.ponte.supertonic.M1"),
+    ("SUPERTONIC_F9", "ai.ponte.supertonic.F9"), ("SUPERTONIC_PREFIX", "ai.ponte.supertonic."),
 ]
 
 # --- transcript_rules.t27 --------------------------------------------------------------------------------------

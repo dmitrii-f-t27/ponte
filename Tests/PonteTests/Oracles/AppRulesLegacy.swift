@@ -950,6 +950,10 @@ extension AppRulesLegacy {
                                    missingPacks: Int32, alreadyPrompted: Bool) -> Bool {
         !testMode && !wizardShown && translatorChoice == TR_APPLE && missingPacks > 0 && !alreadyPrompted
     }
+    static func autoDownloadsNeuralVoice(testMode: Bool, runtimeAvailable: Bool, neuralReady: Bool,
+                                         busy: Bool, autoAttempted: Bool) -> Bool {
+        !testMode && runtimeAvailable && !neuralReady && !busy && !autoAttempted
+    }
     /// pollAudioStats `sourceCode == LIGHT_OK ? level : 0`; StatusChip `check == .ok`.
     static func showsLevel(light: Int32) -> Bool { light == LIGHT_OK }
     /// pollAudioStats, microphone (2026-10-13): the level only next to a green light and while the

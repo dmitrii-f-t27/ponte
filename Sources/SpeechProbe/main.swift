@@ -181,7 +181,8 @@ func cmdAssets(download: Bool) async {
 }
 
 func cmdVoices(_ lang: Lang) {
-    for v in SystemSpeechSynth.voices(for: lang) {
+    let neuralReady = SupertonicModelStore().isInstalled && SupertonicRuntime.isAvailable
+    for v in PonteSpeechSynth.voices(for: lang, neuralReady: neuralReady) {
         print("\(v.quality.title.padding(toLength: 11, withPad: " ", startingAt: 0)) \(v.name.padding(toLength: 22, withPad: " ", startingAt: 0)) \(v.id)")
     }
 }
@@ -282,7 +283,7 @@ func cmdTranslate(from: Lang, to: Lang, text: String, engine: String?) async {
 }
 
 func cmdSynth(_ lang: Lang, text: String, out: URL, voice: String?, rate: Float?) async {
-    let synth = SystemSpeechSynth(voiceIdentifiers: voice.map { [lang: $0] } ?? [:])
+    let synth = PonteSpeechSynth(voiceIdentifiers: voice.map { [lang: $0] } ?? [:])
     synth.rate = rate
     let t0 = Date()
     do {
@@ -290,7 +291,8 @@ func cmdSynth(_ lang: Lang, text: String, out: URL, voice: String?, rate: Float?
         let render = Date().timeIntervalSince(t0)
         let seconds = try writeWAV(buffers, to: out)
         let fmt = buffers.first!.format
-        print("voice: \(synth.voice(for: lang)?.name ?? "?") (\(synth.voice(for: lang)?.identifier ?? "?"))")
+        let summary = synth.activeVoiceSummary(for: lang)
+        print("voice: \(summary.name) (\(summary.id))\(summary.neural ? " [neural]" : "")")
         print("format: \(fmt.commonFormat == .pcmFormatFloat32 ? "Float32" : "\(fmt.commonFormat)") \(fmt.channelCount) ch \(Int(fmt.sampleRate)) Hz")
         print("rendered \(f2(seconds)) s of audio in \(f2(render)) s → \(out.path)")
     } catch {
@@ -317,8 +319,11 @@ func cmdPipeline(_ direction: Direction, file: URL, engine: String?, tail: Doubl
             translator = nil
         }
     }
-    let synth = direction == .outgoing ? SystemSpeechSynth() : nil
-    if let synth { print("voice \(target.rawValue): \(synth.voice(for: target)?.name ?? "none")") }
+    let synth = direction == .outgoing ? PonteSpeechSynth() : nil
+    if let synth {
+        let s = synth.activeVoiceSummary(for: target)
+        print("voice \(target.rawValue): \(s.name)\(s.neural ? " [neural]" : "")")
+    }
 
     let events: AsyncStream<TranscriptEvent>
     do { events = try transcriber.start() } catch { fail("start: \(describe(error))") }

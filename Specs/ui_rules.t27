@@ -526,6 +526,11 @@ pub fn ui_auto_downloads_packs(test_mode: bool, wizard_shown: bool, translator_c
     return test_mode == false and wizard_shown == false and translator_choice == UI_TR_APPLE and missing_packs > 0 and already_prompted == false;
 }
 
+; Neural voice model auto-download gate (since 0.1.21).
+pub fn ui_auto_downloads_neural_voice(test_mode: bool, runtime_available: bool, neural_ready: bool, busy: bool, auto_attempted: bool) -> bool {
+    return test_mode == false and runtime_available and neural_ready == false and busy == false and auto_attempted == false;
+}
+
 ; A level meter shows only next to a green light.
 pub fn ui_shows_level(light: i32) -> bool {
     return light == UI_LIGHT_OK;
@@ -1514,4 +1519,13 @@ test ui_models_auto_and_banner_guard {
     assert ui_listener_banner_guarded(UI_RUN_RUNNING, UI_CK_BAD, 3000, true, false, true) == UI_LB_SHOW;
     assert ui_listener_banner_guarded(UI_RUN_RUNNING, UI_CK_OK, 3000, true, false, true) == UI_LB_CLEAR;
     assert ui_listener_banner_guarded(UI_RUN_IDLE, UI_CK_BAD, 3000, true, false, true) == UI_LB_CLEAR;
+}
+
+test ui_neural_voice_auto_download {
+    assert ui_auto_downloads_neural_voice(false, true, false, false, false) == true;
+    assert ui_auto_downloads_neural_voice(true, true, false, false, false) == false;
+    assert ui_auto_downloads_neural_voice(false, false, false, false, false) == false;
+    assert ui_auto_downloads_neural_voice(false, true, true, false, false) == false;
+    assert ui_auto_downloads_neural_voice(false, true, false, true, false) == false;
+    assert ui_auto_downloads_neural_voice(false, true, false, false, true) == false;
 }
