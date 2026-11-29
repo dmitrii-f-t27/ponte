@@ -95,28 +95,83 @@ private struct DevicesSettings: View {
     }
 }
 
+private struct VoicePickerRow: View {
+    let label: String
+    let lang: Lang
+    @Binding var selection: String
+    let voices: [SpeechVoice]
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Picker(label, selection: $selection) {
+                Text("Автоматически — лучший").tag("")
+                if !selection.isEmpty, !voices.contains(where: { $0.id == selection }) {
+                    let placeholder = SpeechRules.isNeuralVoice(identifierUTF8: Array(selection.utf8))
+                        ? "Нейроголос (загружается…)"
+                        : "Выбранный голос (\(selection))"
+                    Text(placeholder).tag(selection)
+                }
+                ForEach(voices, id: \.id) { Text($0.name).tag($0.id) }
+            }
+            Button {
+                Task { await model.previewVoice(lang: lang) }
+            } label: {
+                Image(systemName: model.previewingLang == lang ? "speaker.wave.2.fill" : "play.circle")
+                    .foregroundStyle(model.previewingLang == lang ? Color.accentColor : Color.secondary)
+            }
+            .buttonStyle(.borderless)
+            .disabled(model.previewingLang != nil)
+            .accessibilityHint("Прослушать выбранный голос")
+        }
+    }
+}
+
 private struct VoiceSettings: View {
     @Environment(AppModel.self) private var model
     @State private var ptVoices: [SpeechVoice] = []
     @State private var enVoices: [SpeechVoice] = []
     @State private var ruVoices: [SpeechVoice] = []
 
+    private func reloadVoices() {
+        ptVoices = model.availableVoices(for: .ptBR)
+        enVoices = model.availableVoices(for: .enUS)
+        ruVoices = model.availableVoices(for: .ru)
+    }
+
     var body: some View {
         @Bindable var model = model
         Form {
+            Section("Нейроголоса Supertonic 3 (Open Source, 44 кГц)") {
+                if model.neuralVoicesReady {
+                    Label("Активны · 10 голосов (EN, RU, PT-BR)", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                } else if model.neuralVoicesDownloading {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ProgressView(value: model.neuralVoicesProgress)
+                        Text("Автозагрузка нейроголосов: \(Int((model.neuralVoicesProgress * 100).rounded())) %… Пока качается, работает системный голос.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(model.neuralVoicesError ?? "Нейроголоса пока не установлены — работает системный голос macOS.")
+                                .font(.callout)
+                                .foregroundStyle(model.neuralVoicesError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                        }
+                        Spacer()
+                        Button("Скачать нейроголоса (123 МБ)") {
+                            Task { await model.downloadNeuralVoices() }
+                        }
+                        .disabled(!model.neuralRuntimeAvailable)
+                    }
+                }
+            }
             Section("Голоса") {
-                Picker("Голос pt-BR (в звонок)", selection: $model.voicePT) {
-                    Text("Автоматически — лучший").tag("")
-                    ForEach(ptVoices, id: \.id) { Text($0.name).tag($0.id) }
-                }
-                Picker("Голос en-US (в звонок)", selection: $model.voiceEN) {
-                    Text("Автоматически — лучший").tag("")
-                    ForEach(enVoices, id: \.id) { Text($0.name).tag($0.id) }
-                }
-                Picker("Голос ru (в наушники)", selection: $model.voiceRU) {
-                    Text("Автоматически — лучший").tag("")
-                    ForEach(ruVoices, id: \.id) { Text($0.name).tag($0.id) }
-                }
+                VoicePickerRow(label: "Голос pt-BR (в звонок)", lang: .ptBR, selection: $model.voicePT, voices: ptVoices)
+                VoicePickerRow(label: "Голос en-US (в звонок)", lang: .enUS, selection: $model.voiceEN, voices: enVoices)
+                VoicePickerRow(label: "Голос ru (в наушники)", lang: .ru, selection: $model.voiceRU, voices: ruVoices)
             }
             Section {
                 Toggle("Озвучивать русский в наушники", isOn: $model.speakRussian)
@@ -135,11 +190,8 @@ private struct VoiceSettings: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear {
-            ptVoices = SystemSpeechSynth.voices(for: .ptBR)
-            enVoices = SystemSpeechSynth.voices(for: .enUS)
-            ruVoices = SystemSpeechSynth.voices(for: .ru)
-        }
+        .onAppear { reloadVoices() }
+        .onChange(of: model.neuralVoicesReady) { _, _ in reloadVoices() }
     }
 }
 

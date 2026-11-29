@@ -392,6 +392,7 @@ enum SpeechRulesLegacy {
     static let qualityCompact = 1
     static let qualityEnhanced = 2
     static let qualityPremium = 3
+    static let qualityNeural = 4
 
     /// AVSpeechSynthesisVoiceQuality raw value → quality code (unknown → compact).
     static func voiceQualityCode(avQualityRaw: Int) -> Int {
@@ -703,4 +704,69 @@ extension SpeechRulesLegacy {
     static func copiesBuffer(sameFormat: Bool) -> Bool { sameFormat }
     /// `converter.downmix = true` (it only acts when the output has fewer channels).
     static func converterDownmixes(inputChannels: Int, outputChannels: Int) -> Bool { inputChannels > outputChannels }
+
+    // MARK: - Neural voices (Supertonic 3 via sherpa-onnx, since 0.1.21)
+
+    static let supertonicVoices = 10
+    static let supertonicDefaultFemaleSid = 2
+    static let supertonicDefaultMaleSid = 5
+    static let supertonicSteps = 8
+    static let supertonicBaseSpeedMilli = 1050
+    static let supertonicSpeedMinMilli = 500
+    static let supertonicSpeedMaxMilli = 2000
+    static let supertonicArchiveBytes = 128_774_318
+
+    static func supertonicSid(identifierUTF8 id: [UInt8]) -> Int {
+        let prefix = Array("ai.ponte.supertonic.".utf8)
+        guard id.count == 22, Array(id.prefix(20)) == prefix else { return -1 }
+        let kind = id[20]
+        let num = id[21]
+        guard (49...53).contains(num) else { return -1 }
+        let idx = Int(num - 49)
+        if kind == 70 { return idx }
+        if kind == 77 { return 5 + idx }
+        return -1
+    }
+
+    static func isNeuralVoice(identifierUTF8 id: [UInt8]) -> Bool {
+        supertonicSid(identifierUTF8: id) >= 0
+    }
+
+    static func neuralGender(sid: Int) -> Int {
+        if (0...4).contains(sid) { return 2 }
+        if (5...9).contains(sid) { return 1 }
+        return 0
+    }
+
+    static func supertonicPreferredIndex(sid: Int) -> Int {
+        guard (0..<supertonicVoices).contains(sid) else { return -1 }
+        switch sid {
+        case 2: return 0
+        case 5: return 1
+        case 0: return 2
+        case 7: return 3
+        default: return 4 + sid
+        }
+    }
+
+    static func supertonicThreads(perfCores: Int) -> Int {
+        if perfCores <= 0 { return 4 }
+        return min(4, perfCores)
+    }
+
+    static func supertonicSpeedMilli(ratePercent: Int, baseRateMilli: Int) -> Int {
+        guard ratePercent > 0, baseRateMilli > 0 else { return supertonicSpeedMinMilli }
+        let rp = min(ratePercent, 100_000)
+        let br = min(baseRateMilli, 100_000)
+        let s = supertonicBaseSpeedMilli * rp * br / (100 * defaultUtteranceRateMilli)
+        return min(supertonicSpeedMaxMilli, max(supertonicSpeedMinMilli, s))
+    }
+
+    static func useNeuralVoice(neuralReady: Bool, savedEmpty: Bool, savedIsNeural: Bool) -> Bool {
+        neuralReady && (savedEmpty || savedIsNeural)
+    }
+
+    static func supertonicArchiveOK(bytes: Int) -> Bool {
+        bytes == supertonicArchiveBytes
+    }
 }

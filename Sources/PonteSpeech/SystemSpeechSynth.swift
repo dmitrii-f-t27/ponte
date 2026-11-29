@@ -8,6 +8,7 @@ public struct SpeechVoice: Hashable, Identifiable, Sendable {
         case compact = 1
         case enhanced = 2
         case premium = 3
+        case neural = 4
 
         public static func < (a: Quality, b: Quality) -> Bool { a.rawValue < b.rawValue }
 
@@ -16,6 +17,7 @@ public struct SpeechVoice: Hashable, Identifiable, Sendable {
             case .compact: return "компактный"
             case .enhanced: return "улучшенный"
             case .premium: return "премиум"
+            case .neural: return "нейросеть"
             }
         }
     }

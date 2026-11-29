@@ -249,6 +249,7 @@ public enum SpeechRules {
     public static let qualityCompact = Int(VO_QUALITY_COMPACT)
     public static let qualityEnhanced = Int(VO_QUALITY_ENHANCED)
     public static let qualityPremium = Int(VO_QUALITY_PREMIUM)
+    public static let qualityNeural = Int(VO_QUALITY_NEURAL)
 
     /// AVSpeechSynthesisVoiceQuality raw value → quality code (unknown → compact).
     public static func voiceQualityCode(avQualityRaw: Int) -> Int { Int(vo_voice_quality_code(Int64(avQualityRaw))) }
@@ -554,6 +555,55 @@ public enum SpeechRules {
     /// The converter mixes channels down when the input has more (audio_rules: au_converter_should_downmix).
     public static func converterDownmixes(inputChannels: Int, outputChannels: Int) -> Bool {
         au_converter_should_downmix(Int64(inputChannels), Int64(outputChannels))
+    }
+
+    // MARK: - Neural voices (Supertonic 3 via sherpa-onnx, since 0.1.21)
+
+    public static let supertonicVoices = Int(VO_SUPERTONIC_VOICES)
+    public static let supertonicDefaultFemaleSid = Int(VO_SUPERTONIC_DEFAULT_FEMALE_SID)
+    public static let supertonicDefaultMaleSid = Int(VO_SUPERTONIC_DEFAULT_MALE_SID)
+    public static let supertonicSteps = Int(VO_SUPERTONIC_STEPS)
+    public static let supertonicBaseSpeedMilli = Int(VO_SUPERTONIC_BASE_SPEED_MILLI)
+    public static let supertonicSpeedMinMilli = Int(VO_SUPERTONIC_SPEED_MIN_MILLI)
+    public static let supertonicSpeedMaxMilli = Int(VO_SUPERTONIC_SPEED_MAX_MILLI)
+    public static let supertonicArchiveBytes = Int(VO_SUPERTONIC_ARCHIVE_BYTES)
+
+    public static func supertonicSid(identifierUTF8 id: [UInt8]) -> Int {
+        var buffer = [UInt8](repeating: 0, count: Int(VO_ID_MAX))
+        let n = min(id.count, buffer.count)
+        for i in 0..<n { buffer[i] = id[i] }
+        return Int(vo_supertonic_sid(&buffer, Int64(id.count)))
+    }
+
+    public static func isNeuralVoice(identifierUTF8 id: [UInt8]) -> Bool {
+        var buffer = [UInt8](repeating: 0, count: Int(VO_ID_MAX))
+        let n = min(id.count, buffer.count)
+        for i in 0..<n { buffer[i] = id[i] }
+        return vo_is_neural_voice(&buffer, Int64(id.count))
+    }
+
+    public static func neuralGender(sid: Int) -> Int {
+        Int(vo_neural_gender(Int64(sid)))
+    }
+
+    public static func supertonicPreferredIndex(sid: Int) -> Int {
+        Int(vo_supertonic_preferred_index(Int64(sid)))
+    }
+
+    public static func supertonicThreads(perfCores: Int) -> Int {
+        Int(vo_supertonic_threads(Int64(perfCores)))
+    }
+
+    public static func supertonicSpeedMilli(ratePercent: Int, baseRateMilli: Int) -> Int {
+        Int(vo_supertonic_speed_milli(Int64(ratePercent), Int64(baseRateMilli)))
+    }
+
+    public static func useNeuralVoice(neuralReady: Bool, savedEmpty: Bool, savedIsNeural: Bool) -> Bool {
+        vo_use_neural_voice(neuralReady, savedEmpty, savedIsNeural)
+    }
+
+    public static func supertonicArchiveOK(bytes: Int) -> Bool {
+        vo_supertonic_archive_ok(Int64(bytes))
     }
 }
 

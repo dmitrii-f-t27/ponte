@@ -532,3 +532,96 @@ private final class FakeTranslator: Translator, @unchecked Sendable {
     }
     #expect(synth.voiceIdentifiers.count == 2)
 }
+
+// MARK: - Supertonic neural voices & sherpa-onnx C ABI layout (0.1.21)
+
+@Test func sherpaOnnxCabIStructLayoutMatchesV203() {
+    // C sizeof(T) includes trailing alignment padding, which maps to Swift MemoryLayout<T>.stride.
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsVitsModelConfig>.stride == 56)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsMatchaModelConfig>.stride == 56)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsKokoroModelConfig>.stride == 64)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsKittenModelConfig>.stride == 48)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsZipvoiceModelConfig>.stride == 64)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsPocketModelConfig>.stride == 64)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsSupertonicModelConfig>.stride == 56)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsSupertonicModelConfig>.offset(of: \.duration_predictor) == 0)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsSupertonicModelConfig>.offset(of: \.text_encoder) == 8)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsSupertonicModelConfig>.offset(of: \.vector_estimator) == 16)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsSupertonicModelConfig>.offset(of: \.vocoder) == 24)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsSupertonicModelConfig>.offset(of: \.tts_json) == 32)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsSupertonicModelConfig>.offset(of: \.unicode_indexer) == 40)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsSupertonicModelConfig>.offset(of: \.voice_style) == 48)
+
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsModelConfig>.stride == 424)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsModelConfig>.offset(of: \.vits) == 0)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsModelConfig>.offset(of: \.num_threads) == 56)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsModelConfig>.offset(of: \.debug) == 60)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsModelConfig>.offset(of: \.provider) == 64)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsModelConfig>.offset(of: \.matcha) == 72)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsModelConfig>.offset(of: \.kokoro) == 128)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsModelConfig>.offset(of: \.kitten) == 192)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsModelConfig>.offset(of: \.zipvoice) == 240)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsModelConfig>.offset(of: \.pocket) == 304)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsModelConfig>.offset(of: \.supertonic) == 368)
+
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsConfig>.stride == 456)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsConfig>.offset(of: \.model) == 0)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsConfig>.offset(of: \.rule_fsts) == 424)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsConfig>.offset(of: \.max_num_sentences) == 432)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsConfig>.offset(of: \.rule_fars) == 440)
+    #expect(MemoryLayout<SherpaOnnxOfflineTtsConfig>.offset(of: \.silence_scale) == 448)
+
+    #expect(MemoryLayout<SherpaOnnxGeneratedAudio>.stride == 16)
+    #expect(MemoryLayout<SherpaOnnxGeneratedAudio>.offset(of: \.samples) == 0)
+    #expect(MemoryLayout<SherpaOnnxGeneratedAudio>.offset(of: \.n) == 8)
+    #expect(MemoryLayout<SherpaOnnxGeneratedAudio>.offset(of: \.sample_rate) == 12)
+
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.stride == 104)
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.offset(of: \.silence_scale) == 0)
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.offset(of: \.speed) == 4)
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.offset(of: \.sid) == 8)
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.offset(of: \.reference_audio) == 16)
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.offset(of: \.reference_audio_len) == 24)
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.offset(of: \.reference_sample_rate) == 28)
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.offset(of: \.reference_text) == 32)
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.offset(of: \.num_steps) == 40)
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.offset(of: \.extra) == 48)
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.offset(of: \.phoneme_codepoints) == 56)
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.offset(of: \.phoneme_codepoints_lens) == 64)
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.offset(of: \.phoneme_codepoints_num_sentences) == 72)
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.offset(of: \.tokens) == 80)
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.offset(of: \.tokens_lens) == 88)
+    #expect(MemoryLayout<SherpaOnnxGenerationConfig>.offset(of: \.tokens_num_sentences) == 96)
+}
+
+@Test func neuralVoiceRankingAndRuntimeFallback() async throws {
+    #expect(SupertonicRuntime.isAvailable)
+
+    let neural = PonteSpeechSynth.voices(for: .enUS, neuralReady: true)
+    #expect(neural.first?.id == "ai.ponte.supertonic.F3")
+    #expect(neural.first?.quality == .neural)
+    #expect(neural.filter { $0.quality == .neural }.map(\.id).prefix(4) == [
+        "ai.ponte.supertonic.F3",
+        "ai.ponte.supertonic.M1",
+        "ai.ponte.supertonic.F1",
+        "ai.ponte.supertonic.M3",
+    ])
+    #expect(PonteSpeechSynth.voices(for: .enUS, neuralReady: false) == SystemSpeechSynth.voices(for: .enUS))
+
+    let emptyDir = FileManager.default.temporaryDirectory.appendingPathComponent("ponte-empty-voice-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: emptyDir) }
+    let emptyStore = SupertonicModelStore(directory: emptyDir)
+    #expect(!emptyStore.isInstalled)
+
+    let synth = PonteSpeechSynth(voiceIdentifiers: [.ru: "ai.ponte.supertonic.M1"], store: emptyStore)
+    #expect(!synth.isNeuralReady)
+    let ruSummary = synth.activeVoiceSummary(for: .ru)
+    #expect(!ruSummary.neural)
+    if let ruVoice = SystemSpeechSynth.voices(for: .ru).first(where: { $0.gender == SpeechRules.genderMale }) {
+        #expect(ruSummary.id == ruVoice.id)
+    }
+    if SystemSpeechSynth(voiceIdentifiers: [:]).voice(for: .ptBR) != nil {
+        let fallbackBuffers = try await synth.synthesize("Olá!", lang: .ptBR)
+        #expect(!fallbackBuffers.isEmpty)
+    }
+}

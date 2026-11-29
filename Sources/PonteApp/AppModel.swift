@@ -286,25 +286,39 @@ final class AppModel {
     }
     /// When the owner held the talk key (the incoming lane drops his own voice coming back from the call).
     @ObservationIgnored private let ownTalk = OwnTalkLog()
+    @ObservationIgnored let supertonicStore = SupertonicModelStore()
+    @ObservationIgnored private lazy var supertonicEngine = SupertonicEngine(modelDirectory: supertonicStore.directory)
     /// The synthesizer of the running call, so a voice change applies at once.
-    @ObservationIgnored private var liveSynth: SystemSpeechSynth?
+    @ObservationIgnored private var liveSynth: PonteSpeechSynth?
+    @ObservationIgnored private var neuralAutoAttempted = false
+
+    func availableVoices(for lang: Lang) -> [SpeechVoice] {
+        PonteSpeechSynth.voices(for: lang, neuralReady: neuralVoicesReady)
+    }
 
     /// The female/male switch of a language's voice (voice_rules: vo_switch_gender, vo_pick_gender):
     /// pt-BR / en-US is the voice in the call, ru the voice in the owner's headphones.
     func voiceGender(_ lang: Lang) -> Int {
-        let voices = SystemSpeechSynth.voices(for: lang)
+        let voices = availableVoices(for: lang)
         let stored: String
         switch lang {
         case .ptBR: stored = voicePT
         case .enUS: stored = voiceEN
         case .ru: stored = voiceRU
         }
-        let id = SpeechRules.genderReadsStored(storedEmpty: stored.isEmpty) ? stored : voices.first?.id
-        return SpeechRules.switchGender(voices.first(where: { $0.id == id })?.gender ?? SpeechRules.genderUnspecified)
+        let id = SpeechRules.genderReadsStored(storedEmpty: stored.isEmpty) ? stored : (voices.first?.id ?? "")
+        if let voice = voices.first(where: { $0.id == id }) {
+            return SpeechRules.switchGender(voice.gender)
+        }
+        let sid = SpeechRules.supertonicSid(identifierUTF8: Array(id.utf8))
+        if sid >= 0 {
+            return SpeechRules.switchGender(SpeechRules.neuralGender(sid: sid))
+        }
+        return SpeechRules.switchGender(SpeechRules.genderUnspecified)
     }
 
     func setVoiceGender(_ gender: Int, _ lang: Lang) {
-        let voices = SystemSpeechSynth.voices(for: lang)
+        let voices = availableVoices(for: lang)
         let index = SpeechRules.pickGender(genders: voices.map(\.gender), want: gender)
         guard index >= 0 else { return }
         switch lang {
@@ -316,7 +330,7 @@ final class AppModel {
 
     /// Whether a voice of this gender is installed for the language.
     func hasVoice(_ gender: Int, _ lang: Lang) -> Bool {
-        SpeechRules.pickGender(genders: SystemSpeechSynth.voices(for: lang).map(\.gender), want: gender) >= 0
+        SpeechRules.pickGender(genders: availableVoices(for: lang).map(\.gender), want: gender) >= 0
     }
     var voiceRU: String {
         didSet {
@@ -427,6 +441,12 @@ final class AppModel {
     var packAvailability: [PackPair: Int32] = [:]
     var autoPackConfig: TranslationSession.Configuration?
     var activeAutoPack: PackPair?
+    var neuralVoicesReady = false
+    var neuralVoicesDownloading = false
+    var neuralVoicesProgress: Double = 0
+    var neuralVoicesError: String?
+    var previewingLang: Lang?
+    var neuralRuntimeAvailable: Bool { SupertonicRuntime.isAvailable }
 
     // MARK: Wizard
 
@@ -500,6 +520,7 @@ final class AppModel {
                                                 wizardShown: showWizard, testMode: launch.isTestMode,
                                                 autostart: launch.autostart)
         ptt.key = pttKey
+        neuralVoicesReady = !launch.isTestMode && supertonicStore.isInstalled && SupertonicRuntime.isAvailable
         refreshCatalogs()
         if showChecklist { refreshListener() }
         defaultOutputObserver = deviceCatalog.observeDefaultOutput { [weak self] in
@@ -521,6 +542,15 @@ final class AppModel {
         startPolling()
         if !launch.isTestMode {
             Task { await checkAndPrepareDefaultModels() }
+            if neuralVoicesReady {
+                Task { try? await makeSynth().preloadNeuralEngine() }
+            } else if AppRules.autoDownloadsNeuralVoice(testMode: launch.isTestMode,
+                                                         runtimeAvailable: neuralRuntimeAvailable,
+                                                         neuralReady: neuralVoicesReady,
+                                                         busy: neuralVoicesDownloading,
+                                                         autoAttempted: neuralAutoAttempted) {
+                Task { await downloadNeuralVoices() }
+            }
         }
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -988,6 +1018,57 @@ final class AppModel {
         return map
     }
 
+    private func makeSynth() -> PonteSpeechSynth {
+        PonteSpeechSynth(voiceIdentifiers: voiceMap, store: supertonicStore, engine: supertonicEngine)
+    }
+
+    func downloadNeuralVoices() async {
+        guard SupertonicRuntime.isAvailable else {
+            neuralVoicesError = "Библиотека sherpa-onnx недоступна в сборке"
+            return
+        }
+        guard !neuralVoicesDownloading else { return }
+        neuralAutoAttempted = true
+        neuralVoicesDownloading = true
+        neuralVoicesError = nil
+        neuralVoicesProgress = 0
+        do {
+            try await supertonicStore.download { [weak self] progress in
+                Task { @MainActor in
+                    self?.neuralVoicesProgress = progress
+                }
+            }
+            let ready = supertonicStore.isInstalled && SupertonicRuntime.isAvailable
+            neuralVoicesReady = ready
+            neuralVoicesProgress = ready ? 1.0 : 0
+            if ready {
+                try? await makeSynth().preloadNeuralEngine()
+            }
+        } catch {
+            neuralVoicesError = error.localizedDescription
+        }
+        neuralVoicesDownloading = false
+    }
+
+    func previewVoice(lang: Lang) async {
+        guard previewingLang == nil else { return }
+        previewingLang = lang
+        defer { previewingLang = nil }
+        let phrase: String
+        switch lang {
+        case .ptBR: phrase = Self.testPhrase
+        case .enUS: phrase = Self.testPhraseEN
+        case .ru: phrase = "Привет! Это голос Ponte в ваших наушниках."
+        }
+        do {
+            let buffers = try await makeSynth().synthesize(phrase, lang: lang)
+            let player = DeviceAudioPlayer(device: headphonesDevice)
+            await player.play(buffers)
+        } catch {
+            banner = Banner(kind: .warning, text: "Не удалось озвучить пример: \(error.localizedDescription)")
+        }
+    }
+
     // MARK: Catalogs
 
     func refreshCatalogs() {
@@ -1315,7 +1396,7 @@ final class AppModel {
 
         let translator = makeTranslator()
         translatorInUse = translator.name
-        let synth = SystemSpeechSynth(voiceIdentifiers: voiceMap)
+        let synth = makeSynth()
         liveSynth = synth
         echoMicIsLive = micIsLive
         let sealed = outputSealed
@@ -1869,7 +1950,7 @@ final class AppModel {
         guard AppRules.testPhrasePossible(intoCall: intoCall, hasBlackHole: blackHoleDevice != nil) else {
             throw CocoaError(.featureUnsupported)
         }
-        let synth = SystemSpeechSynth(voiceIdentifiers: voiceMap)
+        let synth = makeSynth()
         let buffers = try await synth.synthesize(currentTestPhrase, lang: callLanguage)
         let player = DeviceAudioPlayer(device: intoCall ? blackHoleDevice : headphonesDevice)
         await player.play(buffers)

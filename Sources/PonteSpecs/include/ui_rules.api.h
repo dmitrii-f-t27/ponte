@@ -242,6 +242,7 @@ int32_t ui_models_issue_light(int32_t issue);
 int32_t ui_models_issue_step(int32_t issue);
 bool ui_auto_prepares_speech(bool test_mode, int32_t speech_perm);
 bool ui_auto_downloads_packs(bool test_mode, bool wizard_shown, int32_t translator_choice, int32_t missing_packs, bool already_prompted);
+bool ui_auto_downloads_neural_voice(bool test_mode, bool runtime_available, bool neural_ready, bool busy, bool auto_attempted);
 bool ui_shows_level(int32_t light);
 bool ui_mic_shows_level(int32_t light, int64_t ms_since_buffer);
 int32_t ui_silence_banner(int32_t source_light, bool already_warned, bool error_shown, bool silence_shown);

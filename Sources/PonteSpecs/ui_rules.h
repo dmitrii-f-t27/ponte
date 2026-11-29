@@ -248,6 +248,7 @@ int32_t ui_models_issue_light(int32_t issue);
 int32_t ui_models_issue_step(int32_t issue);
 bool ui_auto_prepares_speech(bool test_mode, int32_t speech_perm);
 bool ui_auto_downloads_packs(bool test_mode, bool wizard_shown, int32_t translator_choice, int32_t missing_packs, bool already_prompted);
+bool ui_auto_downloads_neural_voice(bool test_mode, bool runtime_available, bool neural_ready, bool busy, bool auto_attempted);
 bool ui_shows_level(int32_t light);
 bool ui_mic_shows_level(int32_t light, int64_t ms_since_buffer);
 int32_t ui_silence_banner(int32_t source_light, bool already_warned, bool error_shown, bool silence_shown);
@@ -690,6 +691,10 @@ bool ui_auto_prepares_speech(bool test_mode, int32_t speech_perm) {
 
 bool ui_auto_downloads_packs(bool test_mode, bool wizard_shown, int32_t translator_choice, int32_t missing_packs, bool already_prompted) {
     return (((((test_mode == false) && (wizard_shown == false)) && (translator_choice == UI_TR_APPLE)) && (missing_packs > 0)) && (already_prompted == false));
+}
+
+bool ui_auto_downloads_neural_voice(bool test_mode, bool runtime_available, bool neural_ready, bool busy, bool auto_attempted) {
+    return (((((test_mode == false) && runtime_available) && (neural_ready == false)) && (busy == false)) && (auto_attempted == false));
 }
 
 bool ui_shows_level(int32_t light) {
@@ -1705,6 +1710,15 @@ void test_ui_models_auto_and_banner_guard(void) {
     assert((ui_listener_banner_guarded(UI_RUN_IDLE, UI_CK_BAD, 3000, true, false, true) == UI_LB_CLEAR));
 }
 
+void test_ui_neural_voice_auto_download(void) {
+    assert((ui_auto_downloads_neural_voice(false, true, false, false, false) == true));
+    assert((ui_auto_downloads_neural_voice(true, true, false, false, false) == false));
+    assert((ui_auto_downloads_neural_voice(false, false, false, false, false) == false));
+    assert((ui_auto_downloads_neural_voice(false, true, true, false, false) == false));
+    assert((ui_auto_downloads_neural_voice(false, true, false, true, false) == false));
+    assert((ui_auto_downloads_neural_voice(false, true, false, false, true) == false));
+}
+
 
 /* -------------------------------------------------------
    Test runner (compile with -DT27_TEST_MAIN to execute)
@@ -1722,7 +1736,8 @@ int main(void) {
     test_ui_moved_out_of_swift();
     test_ui_blackhole_reload_rules();
     test_ui_models_auto_and_banner_guard();
-    printf("All %d tests passed.\n", 9);
+    test_ui_neural_voice_auto_download();
+    printf("All %d tests passed.\n", 10);
     return 0;
 }
 #endif /* T27_TEST_MAIN */

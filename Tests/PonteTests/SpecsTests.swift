@@ -359,6 +359,18 @@ private struct Samples {
         #expect(vo_synthesis_timeout_ms(100) == 10_000)
         #expect(vo_synthesis_timeout_ms(10_000) == 60_000)
         #expect(vo_utterance_rate_milli(130, Int64(VO_DEFAULT_UTTERANCE_RATE_MILLI)) == 551)
+        #expect(VO_QUALITY_NEURAL == 4)
+        #expect(vo_voice_rank_key(Int64(VO_QUALITY_NEURAL), false, 0) > vo_voice_rank_key(Int64(VO_QUALITY_PREMIUM), false, 0))
+        (id, n) = bytes("ai.ponte.supertonic.F3", size: 1024)
+        #expect(vo_supertonic_sid(&id, n) == 2 && vo_is_neural_voice(&id, n))
+        (id, n) = bytes("ai.ponte.supertonic.M1", size: 1024)
+        #expect(vo_supertonic_sid(&id, n) == 5 && vo_neural_gender(5) == VO_GENDER_MALE)
+        #expect(vo_neural_gender(2) == VO_GENDER_FEMALE && vo_neural_gender(99) == VO_GENDER_UNSPECIFIED)
+        #expect(vo_supertonic_preferred_index(2) == 0 && vo_supertonic_preferred_index(5) == 1)
+        #expect(vo_supertonic_threads(0) == 4 && vo_supertonic_threads(8) == 4 && vo_supertonic_threads(2) == 2)
+        #expect(vo_supertonic_speed_milli(100, 500) == 1050 && vo_supertonic_speed_milli(130, 500) == 1365)
+        #expect(vo_use_neural_voice(true, true, false) && !vo_use_neural_voice(true, false, false))
+        #expect(vo_supertonic_archive_ok(Int64(VO_SUPERTONIC_ARCHIVE_BYTES)))
     }
 }
 
@@ -470,6 +482,12 @@ private struct Samples {
         #expect(ui_listener_banner_guarded(UI_RUN_RUNNING, UI_CK_BAD, 5000, false, false, true) == UI_LB_NONE)
         #expect(ui_listener_banner_guarded(UI_RUN_RUNNING, UI_CK_BAD, 5000, false, false, false) == UI_LB_SHOW)
         #expect(ui_listener_banner_guarded(UI_RUN_IDLE, UI_CK_BAD, 5000, true, false, true) == UI_LB_CLEAR)
+        #expect(ui_auto_downloads_neural_voice(false, true, false, false, false))
+        #expect(!ui_auto_downloads_neural_voice(true, true, false, false, false))
+        #expect(!ui_auto_downloads_neural_voice(false, false, false, false, false))
+        #expect(!ui_auto_downloads_neural_voice(false, true, true, false, false))
+        #expect(!ui_auto_downloads_neural_voice(false, true, false, true, false))
+        #expect(!ui_auto_downloads_neural_voice(false, true, false, false, true))
     }
 }
 

@@ -6,6 +6,7 @@ import Foundation
 import PonteAudio
 @testable import PonteApp
 import PonteCore
+import PonteSpeech
 import Testing
 
 // MARK: - Fakes
@@ -1463,4 +1464,43 @@ private typealias R = AppRules
         #expect(model.modelsChipTitle == "Модели")
         #expect(model.modelsChipAction == nil)
     }
+}
+
+// MARK: - Neural voices integration in AppModel (0.1.21)
+
+@MainActor @Test func neuralVoicesRulesAndAppModelSelection() {
+    #expect(R.autoDownloadsNeuralVoice(testMode: false, runtimeAvailable: true, neuralReady: false, busy: false, autoAttempted: false))
+    #expect(!R.autoDownloadsNeuralVoice(testMode: true, runtimeAvailable: true, neuralReady: false, busy: false, autoAttempted: false))
+    #expect(!R.autoDownloadsNeuralVoice(testMode: false, runtimeAvailable: false, neuralReady: false, busy: false, autoAttempted: false))
+    #expect(!R.autoDownloadsNeuralVoice(testMode: false, runtimeAvailable: true, neuralReady: true, busy: false, autoAttempted: false))
+    #expect(!R.autoDownloadsNeuralVoice(testMode: false, runtimeAvailable: true, neuralReady: false, busy: true, autoAttempted: false))
+    #expect(!R.autoDownloadsNeuralVoice(testMode: false, runtimeAvailable: true, neuralReady: false, busy: false, autoAttempted: true))
+
+    let d = UserDefaults.standard
+    let prevPT = d.object(forKey: PrefKey.voicePT)
+    let prevEN = d.object(forKey: PrefKey.voiceEN)
+    let prevRU = d.object(forKey: PrefKey.voiceRU)
+    let prevMic = d.object(forKey: PrefKey.micUID)
+    let prevMigrated = d.object(forKey: PrefKey.micAutoMigrated)
+    defer {
+        if let prevPT { d.set(prevPT, forKey: PrefKey.voicePT) } else { d.removeObject(forKey: PrefKey.voicePT) }
+        if let prevEN { d.set(prevEN, forKey: PrefKey.voiceEN) } else { d.removeObject(forKey: PrefKey.voiceEN) }
+        if let prevRU { d.set(prevRU, forKey: PrefKey.voiceRU) } else { d.removeObject(forKey: PrefKey.voiceRU) }
+        if let prevMic { d.set(prevMic, forKey: PrefKey.micUID) } else { d.removeObject(forKey: PrefKey.micUID) }
+        if let prevMigrated { d.set(prevMigrated, forKey: PrefKey.micAutoMigrated) } else { d.removeObject(forKey: PrefKey.micAutoMigrated) }
+    }
+
+    let model = AppModel(launch: LaunchOptions(arguments: ["PonteCallLang": "en-US"]))
+    model.neuralVoicesReady = false
+    model.voiceEN = "ai.ponte.supertonic.M1"
+    #expect(model.voiceGender(.enUS) == SpeechRules.genderMale)
+
+    model.neuralVoicesReady = true
+    #expect(model.availableVoices(for: .enUS).first?.id == "ai.ponte.supertonic.F3")
+    model.setVoiceGender(SpeechRules.genderFemale, .enUS)
+    #expect(model.voiceEN == "ai.ponte.supertonic.F3")
+    model.setVoiceGender(SpeechRules.genderMale, .enUS)
+    #expect(model.voiceEN == "ai.ponte.supertonic.M1")
+    #expect(model.hasVoice(SpeechRules.genderFemale, .ru))
+    #expect(model.hasVoice(SpeechRules.genderMale, .ru))
 }
