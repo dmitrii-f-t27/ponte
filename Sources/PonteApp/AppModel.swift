@@ -8,6 +8,7 @@ import PonteCamera
 import PonteCore
 import PontePeer
 import PonteSpeech
+import Translation
 
 /// A status light (AppRules.LIGHT_*), as the views draw it.
 enum Check: Equatable {
@@ -85,6 +86,8 @@ struct Banner: Identifiable, Equatable {
         case privacySettings(String)
         /// The checklist «Перед звонком».
         case openChecklist
+        /// Download missing Apple Translation language packs for the active call language.
+        case downloadPacks
     }
 
     let id = UUID()
@@ -158,7 +161,10 @@ struct ListenerWarning {
             badSince = nil
         }
         let msBad = badSince.map { millis(now.timeIntervalSince($0)) } ?? -1
-        switch AppRules.listenerBanner(runState: runState, mark: mark, msBad: msBad, shown: bannerID != nil, dismissed: dismissed) {
+        let otherErrorShown = current?.kind == .error && bannerID == nil
+        switch AppRules.listenerBannerGuarded(runState: runState, mark: mark, msBad: msBad,
+                                              shown: bannerID != nil, dismissed: dismissed,
+                                              otherErrorShown: otherErrorShown) {
         case AppRules.LB_SHOW:
             let wanted = text()
             if bannerID != nil, current?.text == wanted { return current }
@@ -206,6 +212,10 @@ final class AppModel {
     @ObservationIgnored private var terminationSignal: DispatchSourceSignal?
     @ObservationIgnored private var silenceWarning = SilenceWarning()
     @ObservationIgnored private var listenerWarning = ListenerWarning()
+    @ObservationIgnored private var launched = false
+    @ObservationIgnored private var pendingAutoPacks: [PackPair] = []
+    @ObservationIgnored private var promptedPackLanguages: Set<Lang> = []
+    @ObservationIgnored private var modelPrepGeneration = 0
     /// The call analysis (CallAnalysisModel.swift): notes during a call, the report after it.
     let analysis = CallAnalysisModel()
     /// «Камера в Meet»: started by the app when the window appears (never in tests).
@@ -257,6 +267,9 @@ final class AppModel {
             }
             defaults.set(callLanguage.rawValue, forKey: PrefKey.callLanguage)
             updateClaudeGlossary()
+            if launched && !launch.isTestMode {
+                Task { await checkAndPrepareDefaultModels() }
+            }
         }
     }
     var voicePT: String {
@@ -408,6 +421,12 @@ final class AppModel {
     private var lanesFailed: Int32 = 0
     /// Running lanes whose translator is not ready (they show originals only).
     private var translatorsFailed: Int32 = 0
+    var preparingDefaultModels = false
+    private(set) var speechModelsReadyLanguages: Set<Lang> = []
+    var speechModelError: String?
+    var packAvailability: [PackPair: Int32] = [:]
+    var autoPackConfig: TranslationSession.Configuration?
+    var activeAutoPack: PackPair?
 
     // MARK: Wizard
 
@@ -497,8 +516,12 @@ final class AppModel {
     /// Called when the main window appears (windows can be created). Runs once.
     func appDidLaunchOnce() {
         guard activationObserver == nil else { return }
+        launched = true
         updateOverlay()
         startPolling()
+        if !launch.isTestMode {
+            Task { await checkAndPrepareDefaultModels() }
+        }
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -539,6 +562,9 @@ final class AppModel {
         if granted != accessibilityGranted {
             accessibilityGranted = granted
             updatePushToTalk()
+        }
+        if launched && !launch.isTestMode && !showWizard && (!activeSpeechModelsReady || !activePacksInstalled) {
+            Task { await checkAndPrepareDefaultModels() }
         }
     }
 
@@ -697,9 +723,212 @@ final class AppModel {
 
     var blackHoleCheck: Check { Check(light: AppRules.blackHoleStateLight(state: blackHoleState)) }
 
+    var activePackPairs: [PackPair] { PackPair.active(for: callLanguage) }
+
+    var effectiveTranslatorChoice: Int32 {
+        AppRules.translatorChoice(
+            preferred: translatorKind.ruleCode,
+            claudeAvailable: AppRules.probesClaude(preferred: translatorKind.ruleCode) && claudeAvailable)
+    }
+
+    var activeMissingPackPairs: [PackPair] {
+        guard effectiveTranslatorChoice == AppRules.TR_APPLE else { return [] }
+        return activePackPairs.filter {
+            if let light = packAvailability[$0] { return light != AppRules.LIGHT_OK }
+            return false
+        }
+    }
+
+    var activePacksInstalled: Bool {
+        guard effectiveTranslatorChoice == AppRules.TR_APPLE else { return true }
+        return activePackPairs.allSatisfy { packAvailability[$0] == AppRules.LIGHT_OK }
+    }
+
+    var activeSpeechModelsReady: Bool {
+        let langs = callLanguage == .ru ? [Lang.ru] : [callLanguage, .ru]
+        return langs.allSatisfy { speechModelsReadyLanguages.contains($0) }
+    }
+
+    var modelsIssue: Int32 {
+        AppRules.modelsIssue(
+            runState: runState.code,
+            busy: preparingDefaultModels || activeAutoPack != nil,
+            speechDenied: Permissions.speech == .denied,
+            missingPacks: Int32(activeMissingPackPairs.count),
+            modelFailed: speechModelError != nil,
+            everStarted: everStarted,
+            lanesStarted: lanesStarted,
+            lanesFailed: lanesFailed,
+            translatorsFailed: translatorsFailed,
+            modelsReady: activeSpeechModelsReady && activePacksInstalled)
+    }
+
     var modelsCheck: Check {
-        Check(light: AppRules.modelsLightAll(runState: runState.code, everStarted: everStarted, lanesStarted: lanesStarted,
-                                             lanesFailed: lanesFailed, translatorsFailed: translatorsFailed))
+        Check(light: AppRules.modelsIssueLight(issue: modelsIssue))
+    }
+
+    var modelsChipTitle: String {
+        switch modelsIssue {
+        case AppRules.MOD_BUSY: "Модели · загрузка…"
+        case AppRules.MOD_NO_SPEECH_PERM: "Модели · доступ к речи"
+        case AppRules.MOD_NO_PACKS: "Модели · скачать пакеты"
+        case AppRules.MOD_FAILED: "Модели · ошибка"
+        default: "Модели"
+        }
+    }
+
+    var modelsChipHelp: String {
+        switch modelsIssue {
+        case AppRules.MOD_OK:
+            return "Распознавание и перевод готовы на устройстве"
+        case AppRules.MOD_BUSY:
+            return "Подготовка моделей распознавания и языковых пакетов Apple"
+        case AppRules.MOD_NO_SPEECH_PERM:
+            return "Нет доступа к распознаванию речи — нажмите, чтобы открыть настройки"
+        case AppRules.MOD_NO_PACKS:
+            let pairs = activeMissingPackPairs.map { "\($0.from.title) → \($0.to.title)" }.joined(separator: ", ")
+            return pairs.isEmpty
+                ? "Не скачаны языковые пакеты перевода Apple — нажмите, чтобы скачать"
+                : "Не скачаны пакеты Apple: \(pairs). Нажмите, чтобы скачать"
+        case AppRules.MOD_FAILED:
+            return speechModelError ?? "Ошибка модели распознавания или перевода — нажмите, чтобы исправить"
+        default:
+            return "Распознавание и перевод на устройстве — нажмите для проверки или установки"
+        }
+    }
+
+    var modelsChipAction: (() -> Void)? {
+        switch modelsIssue {
+        case AppRules.MOD_OK, AppRules.MOD_BUSY: nil
+        default: { [weak self] in self?.handleModelsChipTap() }
+        }
+    }
+
+    func markSpeechModelReady(_ lang: Lang) {
+        speechModelsReadyLanguages.insert(lang)
+        if activeSpeechModelsReady { speechModelError = nil }
+    }
+
+    func refreshPackAvailabilityOnly() async {
+        let availability = LanguageAvailability()
+        var updated = packAvailability
+        for pair in PackPair.all {
+            let status = await availability.status(from: pair.from.language, to: pair.to.language)
+            updated[pair] = AppRules.packLight(status: AppleTranslator.availabilityCode(status))
+        }
+        packAvailability = updated
+    }
+
+    func checkAndPrepareDefaultModels(forcePackPrompt: Bool = false) async {
+        guard !launch.isTestMode else { return }
+        modelPrepGeneration += 1
+        let generation = modelPrepGeneration
+        let targetLang = callLanguage
+        let langs = targetLang == .ru ? [Lang.ru] : [targetLang, .ru]
+
+        await refreshPackAvailabilityOnly()
+        guard generation == modelPrepGeneration else { return }
+
+        if AppRules.autoPreparesSpeech(testMode: launch.isTestMode, speechPerm: Permissions.speech.code) {
+            let needsSpeech = langs.filter { !speechModelsReadyLanguages.contains($0) }
+            if !needsSpeech.isEmpty {
+                preparingDefaultModels = true
+                speechModelError = nil
+                for lang in needsSpeech {
+                    if generation != modelPrepGeneration { break }
+                    do {
+                        try await AppleTranscriber(language: lang).prepare()
+                        speechModelsReadyLanguages.insert(lang)
+                    } catch {
+                        if generation == modelPrepGeneration {
+                            speechModelError = error.localizedDescription
+                        }
+                    }
+                }
+                if generation == modelPrepGeneration {
+                    preparingDefaultModels = false
+                }
+            }
+        }
+
+        guard generation == modelPrepGeneration else { return }
+        await refreshPackAvailabilityOnly()
+        guard generation == modelPrepGeneration else { return }
+
+        let missing = activeMissingPackPairs
+        let alreadyPrompted = promptedPackLanguages.contains(targetLang)
+        if (forcePackPrompt && !missing.isEmpty)
+            || AppRules.autoDownloadsPacks(testMode: launch.isTestMode, wizardShown: sheet != nil,
+                                          translatorChoice: effectiveTranslatorChoice,
+                                          missingPacks: Int32(missing.count), alreadyPrompted: alreadyPrompted) {
+            requestMissingActivePacks()
+        }
+    }
+
+    func requestMissingActivePacks() {
+        let missing = activeMissingPackPairs
+        guard !missing.isEmpty else { return }
+        promptedPackLanguages.insert(callLanguage)
+        if activeAutoPack != nil {
+            for pair in missing where pair != activeAutoPack && !pendingAutoPacks.contains(pair) {
+                pendingAutoPacks.append(pair)
+            }
+            return
+        }
+        pendingAutoPacks = missing
+        startNextAutoPack()
+    }
+
+    private func startNextAutoPack() {
+        guard activeAutoPack == nil, !pendingAutoPacks.isEmpty else { return }
+        let pair = pendingAutoPacks.removeFirst()
+        activeAutoPack = pair
+        let config = TranslationSession.Configuration(source: pair.from.language, target: pair.to.language)
+        if autoPackConfig == config {
+            autoPackConfig?.invalidate()
+        } else {
+            autoPackConfig = config
+        }
+    }
+
+    func runAutoPackSession(_ session: TranslationSession) async {
+        guard let pair = activeAutoPack else { return }
+        do {
+            try await session.prepareTranslation()
+        } catch {
+            log.warning("auto pack prepare \(pair.from.rawValue)->\(pair.to.rawValue) failed: \(error.localizedDescription, privacy: .public)")
+        }
+        await refreshPackAvailabilityOnly()
+        activeAutoPack = nil
+        if !pendingAutoPacks.isEmpty {
+            Task { @MainActor [weak self] in
+                self?.startNextAutoPack()
+            }
+        } else {
+            autoPackConfig = nil
+        }
+    }
+
+    func handleModelsChipTap() {
+        let issue = modelsIssue
+        switch issue {
+        case AppRules.MOD_NO_PACKS:
+            if promptedPackLanguages.contains(callLanguage) {
+                openWizard(.packs)
+            } else {
+                requestMissingActivePacks()
+            }
+        case AppRules.MOD_NO_SPEECH_PERM, AppRules.MOD_FAILED:
+            openWizard(WizardStep(code: AppRules.modelsIssueStep(issue: issue)) ?? .models)
+        case AppRules.MOD_UNKNOWN:
+            if Permissions.speech == .granted {
+                Task { await checkAndPrepareDefaultModels(forcePackPrompt: true) }
+            } else {
+                openWizard(.permissions)
+            }
+        default:
+            openWizard(.models)
+        }
     }
 
     /// AppRules.LAT_* for the last phrase.
@@ -942,9 +1171,10 @@ final class AppModel {
             for lane in [incomingLane, outgoingLane].compactMap({ $0 }) { lane.checkSession() }
             translatorsFailed = Int32([incomingLane, outgoingLane].compactMap { $0 }.filter { $0.translatorError != nil }.count)
             // A pack macOS reported missing for a moment at launch is ready now: its banner goes by itself.
-            let packsStep = WizardStep(code: AppRules.bannerStep(banner: AppRules.BAN_NO_PACKS))
-            let packsShown = banner != nil && banner?.action == packsStep.map { Banner.Action.openWizard($0) }
-            if AppRules.packsBannerClears(shown: packsShown, translatorsFailed: translatorsFailed) { banner = nil }
+            if AppRules.packsBannerClears(shown: isPacksBannerShown, translatorsFailed: translatorsFailed) {
+                banner = nil
+                Task { await refreshPackAvailabilityOnly() }
+            }
             clearNoBlackHoleBannerIfReady()
         }
         // The silence banner follows the source light: it goes as soon as a non-zero sample turns the light OK.
@@ -1180,6 +1410,8 @@ final class AppModel {
         }
 
         runState = RunState(code: AppRules.runStateAfterStart(lanesStarted: lanesStarted))
+        if incomingLane != nil { markSpeechModelReady(activeCallLang) }
+        if outgoingLane != nil { markSpeechModelReady(.ru) }
         if isRunning { analysis.callStarted(self) }
         if !isRunning {
             callStartedAt = nil
@@ -1203,7 +1435,14 @@ final class AppModel {
         let step = WizardStep(code: AppRules.bannerStep(banner: startBanner))
         switch startBanner {
         case AppRules.BAN_NO_PACKS:
+            for error in missingPacks {
+                if case PonteSpeechError.translationAssetsMissing(let from, let to) = error {
+                    packAvailability[PackPair(from: from, to: to)] = AppRules.LIGHT_UNKNOWN
+                }
+            }
             banner = packsBanner(missingPacks)
+            Task { await refreshPackAvailabilityOnly() }
+            if !launch.isTestMode { requestMissingActivePacks() }
         case AppRules.BAN_NO_TRANSLATOR:
             banner = Banner(kind: kind,
                             text: "Речь распознаётся, но перевод недоступен.\n" + translatorProblems.joined(separator: "\n"),
@@ -1291,7 +1530,14 @@ final class AppModel {
         return false
     }
 
-    /// «Перевод не работает: не скачаны пакеты …» with the way to the wizard's packs step.
+    private var isPacksBannerShown: Bool {
+        guard let action = banner?.action else { return false }
+        if action == .downloadPacks { return true }
+        let packsStep = WizardStep(code: AppRules.bannerStep(banner: AppRules.BAN_NO_PACKS))
+        return action == packsStep.map { Banner.Action.openWizard($0) }
+    }
+
+    /// «Перевод не работает: не скачаны пакеты …» with direct 1-click download.
     private func packsBanner(_ errors: [Error]) -> Banner {
         var pairs: [String] = []
         for error in errors {
@@ -1301,11 +1547,10 @@ final class AppModel {
             }
         }
         let which = pairs.isEmpty ? "" : " " + pairs.joined(separator: ", ")
-        let step = WizardStep(code: AppRules.bannerStep(banner: AppRules.BAN_NO_PACKS))
         return Banner(kind: Banner.Kind(code: AppRules.bannerKind(banner: AppRules.BAN_NO_PACKS)),
                       text: "Перевод не работает: не скачаны языковые пакеты Apple\(which). Речь распознаётся, "
-                          + "оригинал виден. Скачайте пакеты в мастере — перевод включится сам.",
-                      action: step.map { .openWizard($0) }, actionTitle: "Скачать пакеты")
+                          + "оригинал виден. Нажмите «Скачать сейчас» — после загрузки перевод включится сам.",
+                      action: .downloadPacks, actionTitle: "Скачать сейчас")
     }
 
     private func describe(_ error: Error) -> String {
@@ -1343,9 +1588,8 @@ final class AppModel {
         case .translationFailed(let error):
             // The start banner may say it already; show it again only if it was closed.
             let text = "Перевод: \(describe(error))"
-            let packsStep = WizardStep(code: AppRules.bannerStep(banner: AppRules.BAN_NO_PACKS))
             switch AppRules.translationErrorBanner(missingPacks: isMissingPacks(error),
-                                                   packsBannerShown: banner?.action == packsStep.map { Banner.Action.openWizard($0) },
+                                                   packsBannerShown: isPacksBannerShown,
                                                    sameTextShown: banner?.text == text) {
             case AppRules.TEB_PACKS: banner = packsBanner([error])
             case AppRules.TEB_WARNING: banner = Banner(kind: .warning, text: text)
@@ -1595,6 +1839,8 @@ final class AppModel {
             Permissions.openPrivacySettings(anchor)
         case .openChecklist:
             openChecklist()
+        case .downloadPacks:
+            requestMissingActivePacks()
         }
     }
 

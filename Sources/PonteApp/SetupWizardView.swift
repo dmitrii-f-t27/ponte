@@ -70,6 +70,9 @@ final class SetupState {
     var packPair: PackPair?
     var testCall: Check = .unknown
     var testHeadphones: Check = .unknown
+    @ObservationIgnored private var pendingBatchPacks: [PackPair] = []
+    @ObservationIgnored private var autoPreparedModels = false
+    @ObservationIgnored private var autoPromptedPackLanguages: Set<Lang> = []
 
     func refreshPermissions() {
         mic = Permissions.microphone
@@ -121,6 +124,18 @@ final class SetupState {
         }
     }
 
+    func autoPrepareModelsIfNeeded(speechPerm: PermissionState, callLanguage: Lang, testMode: Bool) async {
+        guard !autoPreparedModels, AppRules.autoPreparesSpeech(testMode: testMode, speechPerm: speechPerm.code) else { return }
+        autoPreparedModels = true
+        let activeLangs = callLanguage == .ru ? [Lang.ru] : [callLanguage, .ru]
+        for lang in activeLangs {
+            let current = models[lang] ?? .unknown
+            if current != .ok && current != .busy {
+                await prepareModel(lang)
+            }
+        }
+    }
+
     func refreshPacks() async {
         let availability = LanguageAvailability()
         for pair in PackPair.all where AppRules.packRefreshable(light: (packs[pair] ?? .unknown).light) {
@@ -143,6 +158,41 @@ final class SetupState {
         }
     }
 
+    func downloadPacks(_ pairs: [PackPair]) {
+        guard !pairs.isEmpty else { return }
+        if packPair != nil {
+            for pair in pairs where pair != packPair && !pendingBatchPacks.contains(pair) {
+                pendingBatchPacks.append(pair)
+            }
+            return
+        }
+        var queue = pairs
+        let first = queue.removeFirst()
+        pendingBatchPacks = queue
+        downloadPack(first)
+    }
+
+    func autoDownloadActivePacksIfNeeded(for callLanguage: Lang, translatorChoice: Int32, testMode: Bool) async {
+        await refreshPacks()
+        let activeMissing = PackPair.active(for: callLanguage).filter {
+            AppRules.packDownloadEnabled(light: (packs[$0] ?? .unknown).light)
+        }
+        let alreadyPrompted = autoPromptedPackLanguages.contains(callLanguage)
+        guard packPair == nil,
+              AppRules.autoDownloadsPacks(testMode: testMode, wizardShown: false,
+                                          translatorChoice: translatorChoice,
+                                          missingPacks: Int32(activeMissing.count),
+                                          alreadyPrompted: alreadyPrompted) else { return }
+        autoPromptedPackLanguages.insert(callLanguage)
+        downloadPacks(activeMissing)
+    }
+
+    private func advancePackBatch() {
+        guard packPair == nil, !pendingBatchPacks.isEmpty else { return }
+        let next = pendingBatchPacks.removeFirst()
+        downloadPack(next)
+    }
+
     func runPackSession(_ session: TranslationSession) async {
         guard let pair = packPair else { return }
         do {
@@ -152,7 +202,15 @@ final class SetupState {
             packs[pair] = .bad
             packErrors[pair] = error.localizedDescription
         }
+        packPair = nil
         await refreshPacks()
+        if !pendingBatchPacks.isEmpty {
+            Task { @MainActor [weak self] in
+                self?.advancePackBatch()
+            }
+        } else {
+            packConfig = nil
+        }
     }
 }
 
@@ -183,10 +241,15 @@ struct SetupWizardView: View {
         .frame(width: 840, height: 620)
         .translationTask(state.packConfig) { session in
             await state.runPackSession(session)
+            await model.refreshPackAvailabilityOnly()
         }
         .task {
             model.refreshCatalogs()
+            for lang in model.speechModelsReadyLanguages where state.models[lang] != .busy {
+                state.models[lang] = .ok
+            }
             await state.refreshPacks()
+            await model.refreshPackAvailabilityOnly()
         }
     }
 
@@ -367,6 +430,19 @@ struct SetupWizardView: View {
             }
             .buttonStyle(.borderedProminent)
         }
+        .onAppear {
+            state.refreshPermissions()
+            Task {
+                await state.autoPrepareModelsIfNeeded(speechPerm: state.speech,
+                                                      callLanguage: model.callLanguage,
+                                                      testMode: model.launch.isTestMode)
+            }
+        }
+        .onChange(of: state.models) { _, updated in
+            for (lang, check) in updated where check == .ok {
+                model.markSpeechModelReady(lang)
+            }
+        }
     }
 
     private var packs: some View {
@@ -382,7 +458,36 @@ struct SetupWizardView: View {
                         .disabled(!AppRules.packDownloadEnabled(light: (state.packs[pair] ?? .unknown).light))
                 }
             }
-            Button("Проверить снова") { Task { await state.refreshPacks() } }
+            let missingPairs = PackPair.all.filter {
+                AppRules.packDownloadEnabled(light: (state.packs[$0] ?? .unknown).light)
+            }
+            HStack(spacing: 10) {
+                if !missingPairs.isEmpty {
+                    Button {
+                        let activeMissing = PackPair.active(for: model.callLanguage).filter {
+                            AppRules.packDownloadEnabled(light: (state.packs[$0] ?? .unknown).light)
+                        }
+                        state.downloadPacks(activeMissing.isEmpty ? missingPairs : activeMissing)
+                    } label: {
+                        Label("Скачать недостающие пакеты", systemImage: "arrow.down.circle")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(state.packPair != nil)
+                }
+                Button("Проверить снова") {
+                    Task {
+                        await state.refreshPacks()
+                        await model.refreshPackAvailabilityOnly()
+                    }
+                }
+            }
+        }
+        .onAppear {
+            Task {
+                await state.autoDownloadActivePacksIfNeeded(for: model.callLanguage,
+                                                            translatorChoice: model.effectiveTranslatorChoice,
+                                                            testMode: model.launch.isTestMode)
+            }
         }
     }
 

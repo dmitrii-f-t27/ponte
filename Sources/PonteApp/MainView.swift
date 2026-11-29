@@ -4,6 +4,7 @@ import PonteCamera
 import PonteCore
 import PonteSpeech
 import SwiftUI
+import Translation
 
 struct MainView: View {
     @Environment(AppModel.self) private var model
@@ -41,6 +42,14 @@ struct MainView: View {
             case .checklist:
                 ChecklistView()
                     .environment(model)
+            }
+        }
+        .translationTask(model.autoPackConfig) { session in
+            await model.runAutoPackSession(session)
+        }
+        .onChange(of: model.sheet) { _, currentSheet in
+            if currentSheet == nil {
+                Task { await model.checkAndPrepareDefaultModels() }
             }
         }
         .task { model.appDidLaunchOnce() }
@@ -227,9 +236,10 @@ private struct StatusRow: View {
                            default:
                                return "BlackHole не установлен: голос не попадёт в звонок"
                            }
-                       }())
-            StatusChip(title: "Модели", systemImage: "cpu", check: model.modelsCheck,
-                       help: "Распознавание и перевод на устройстве")
+                       }(),
+                       action: model.blackHoleState == AppRules.BH_READY ? nil : { model.openWizard(.blackHole) })
+            StatusChip(title: model.modelsChipTitle, systemImage: "cpu", check: model.modelsCheck,
+                       help: model.modelsChipHelp, action: model.modelsChipAction)
             StatusChip(title: "Задержка", systemImage: "timer", check: .unknown,
                        value: model.lastLatency.map(secondsText) ?? "—",
                        valueTint: latencyTint(model.latencyColorCode),

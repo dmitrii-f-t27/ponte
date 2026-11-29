@@ -1340,3 +1340,127 @@ private typealias R = AppRules
     #expect(player.stopCount >= 1)
     await lane.stop()
 }
+
+// MARK: - Default models auto-prepare, chip issue & banner guard (0.1.20)
+
+@Test func rulesModelsIssueAndAutoInstall() {
+    #expect(R.modelsIssue(runState: R.RUN_IDLE, busy: true, speechDenied: true, missingPacks: 2,
+                          modelFailed: true, everStarted: false, lanesStarted: 0, lanesFailed: 0,
+                          translatorsFailed: 0, modelsReady: false) == R.MOD_BUSY)
+    #expect(R.modelsIssue(runState: R.RUN_IDLE, busy: false, speechDenied: true, missingPacks: 2,
+                          modelFailed: true, everStarted: false, lanesStarted: 0, lanesFailed: 0,
+                          translatorsFailed: 0, modelsReady: false) == R.MOD_NO_SPEECH_PERM)
+    #expect(R.modelsIssue(runState: R.RUN_IDLE, busy: false, speechDenied: false, missingPacks: 1,
+                          modelFailed: true, everStarted: false, lanesStarted: 0, lanesFailed: 0,
+                          translatorsFailed: 0, modelsReady: false) == R.MOD_NO_PACKS)
+    #expect(R.modelsIssue(runState: R.RUN_IDLE, busy: false, speechDenied: false, missingPacks: 0,
+                          modelFailed: true, everStarted: false, lanesStarted: 0, lanesFailed: 0,
+                          translatorsFailed: 0, modelsReady: false) == R.MOD_FAILED)
+    #expect(R.modelsIssue(runState: R.RUN_IDLE, busy: false, speechDenied: false, missingPacks: 0,
+                          modelFailed: false, everStarted: false, lanesStarted: 0, lanesFailed: 0,
+                          translatorsFailed: 0, modelsReady: true) == R.MOD_OK)
+    #expect(R.modelsIssue(runState: R.RUN_IDLE, busy: false, speechDenied: false, missingPacks: 0,
+                          modelFailed: false, everStarted: false, lanesStarted: 0, lanesFailed: 0,
+                          translatorsFailed: 0, modelsReady: false) == R.MOD_UNKNOWN)
+    #expect(R.modelsIssue(runState: R.RUN_RUNNING, busy: false, speechDenied: false, missingPacks: 0,
+                          modelFailed: false, everStarted: true, lanesStarted: 2, lanesFailed: 0,
+                          translatorsFailed: 1, modelsReady: false) == R.MOD_FAILED)
+
+    #expect(R.modelsIssueLight(issue: R.MOD_OK) == R.LIGHT_OK)
+    #expect(R.modelsIssueLight(issue: R.MOD_BUSY) == R.LIGHT_BUSY)
+    #expect(R.modelsIssueLight(issue: R.MOD_NO_PACKS) == R.LIGHT_BAD)
+    #expect(R.modelsIssueLight(issue: R.MOD_NO_SPEECH_PERM) == R.LIGHT_BAD)
+    #expect(R.modelsIssueLight(issue: R.MOD_FAILED) == R.LIGHT_BAD)
+    #expect(R.modelsIssueLight(issue: R.MOD_UNKNOWN) == R.LIGHT_UNKNOWN)
+
+    #expect(R.modelsIssueStep(issue: R.MOD_NO_SPEECH_PERM) == R.WZ_PERMISSIONS)
+    #expect(R.modelsIssueStep(issue: R.MOD_NO_PACKS) == R.WZ_PACKS)
+    #expect(R.modelsIssueStep(issue: R.MOD_FAILED) == R.WZ_MODELS)
+
+    #expect(R.autoPreparesSpeech(testMode: false, speechPerm: R.PERM_GRANTED))
+    #expect(!R.autoPreparesSpeech(testMode: true, speechPerm: R.PERM_GRANTED))
+    #expect(!R.autoPreparesSpeech(testMode: false, speechPerm: R.PERM_DENIED))
+
+    #expect(R.autoDownloadsPacks(testMode: false, wizardShown: false, translatorChoice: R.TR_APPLE,
+                                 missingPacks: 2, alreadyPrompted: false))
+    #expect(!R.autoDownloadsPacks(testMode: true, wizardShown: false, translatorChoice: R.TR_APPLE,
+                                  missingPacks: 2, alreadyPrompted: false))
+    #expect(!R.autoDownloadsPacks(testMode: false, wizardShown: true, translatorChoice: R.TR_APPLE,
+                                  missingPacks: 2, alreadyPrompted: false))
+    #expect(!R.autoDownloadsPacks(testMode: false, wizardShown: false, translatorChoice: R.TR_CLAUDE,
+                                  missingPacks: 2, alreadyPrompted: false))
+    #expect(!R.autoDownloadsPacks(testMode: false, wizardShown: false, translatorChoice: R.TR_APPLE,
+                                  missingPacks: 2, alreadyPrompted: true))
+}
+
+@MainActor @Test func listenerWarningPreservesPacksErrorBanner() {
+    var warning = ListenerWarning()
+    let start = Date(timeIntervalSince1970: 2_000)
+    let running = R.RUN_RUNNING
+    let bad = R.CK_BAD
+    let packsErr = Banner(kind: .error, text: "Не скачаны пакеты", action: .downloadPacks, actionTitle: "Скачать сейчас")
+
+    // Even past the 3s grace period, an active error banner (BAN_NO_PACKS) stays on screen.
+    #expect(warning.banner(after: packsErr, runState: running, mark: bad, now: start) { "Звонилка не слушает" } == packsErr)
+    let kept = warning.banner(after: packsErr, runState: running, mark: bad, now: start.addingTimeInterval(4)) { "Звонилка не слушает" }
+    #expect(kept == packsErr)
+
+    // Once the error banner clears while the listener is still bad, ListenerWarning appears.
+    let shown = warning.banner(after: nil, runState: running, mark: bad, now: start.addingTimeInterval(5)) { "Звонилка не слушает" }
+    #expect(shown?.kind == .error)
+    #expect(shown?.text == "Звонилка не слушает")
+    #expect(shown?.action == .openChecklist)
+}
+
+@MainActor @Test func appModelModelsChipStateTransitions() {
+    let d = UserDefaults.standard
+    let prevMic = d.object(forKey: PrefKey.micUID)
+    let prevMigrated = d.object(forKey: PrefKey.micAutoMigrated)
+    defer {
+        if let prevMic { d.set(prevMic, forKey: PrefKey.micUID) } else { d.removeObject(forKey: PrefKey.micUID) }
+        if let prevMigrated { d.set(prevMigrated, forKey: PrefKey.micAutoMigrated) } else { d.removeObject(forKey: PrefKey.micAutoMigrated) }
+    }
+
+    let model = AppModel(launch: LaunchOptions(arguments: ["PonteCallLang": "pt-BR"]))
+    model.showWizard = false
+    model.preparingDefaultModels = true
+    #expect(model.modelsIssue == R.MOD_BUSY)
+    #expect(model.modelsCheck == .busy)
+    #expect(model.modelsChipTitle == "Модели · загрузка…")
+    #expect(model.modelsChipAction == nil)
+    model.preparingDefaultModels = false
+
+    model.packAvailability[PackPair(from: .ptBR, to: .ru)] = R.LIGHT_UNKNOWN
+    if Permissions.speech != .denied {
+        #expect(model.activeMissingPackPairs.count == 1)
+        #expect(model.modelsIssue == R.MOD_NO_PACKS)
+        #expect(model.modelsCheck == .bad)
+        #expect(model.modelsChipTitle == "Модели · скачать пакеты")
+        #expect(model.modelsChipAction != nil)
+
+        // First tap triggers .translationTask request; second tap opens the wizard's packs step.
+        model.handleModelsChipTap()
+        #expect(!model.showWizard)
+        #expect(model.activeAutoPack == PackPair(from: .ptBR, to: .ru))
+        model.activeAutoPack = nil
+        model.autoPackConfig = nil
+        model.handleModelsChipTap()
+        #expect(model.showWizard)
+        #expect(model.wizardStep == .packs)
+        model.showWizard = false
+    }
+
+    model.packAvailability[PackPair(from: .ptBR, to: .ru)] = R.LIGHT_OK
+    model.packAvailability[PackPair(from: .ru, to: .ptBR)] = R.LIGHT_OK
+    model.markSpeechModelReady(.ptBR)
+    model.markSpeechModelReady(.ru)
+    if Permissions.speech != .denied {
+        #expect(model.activeMissingPackPairs.isEmpty)
+        #expect(model.activePacksInstalled)
+        #expect(model.activeSpeechModelsReady)
+        #expect(model.modelsIssue == R.MOD_OK)
+        #expect(model.modelsCheck == .ok)
+        #expect(model.modelsChipTitle == "Модели")
+        #expect(model.modelsChipAction == nil)
+    }
+}

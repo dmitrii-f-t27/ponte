@@ -26,8 +26,22 @@ struct StatusChip: View {
     var value: String? = nil
     var valueTint: Color = .primary
     var help: String = ""
+    var action: (() -> Void)? = nil
 
     var body: some View {
+        if let action {
+            Button(action: action) {
+                chipContent(showsChevron: check == .bad || check == .warn)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(help)
+        } else {
+            chipContent(showsChevron: false)
+                .accessibilityHint(help)
+        }
+    }
+
+    private func chipContent(showsChevron: Bool) -> some View {
         HStack(spacing: 6) {
             Image(systemName: systemImage)
                 .foregroundStyle(.secondary)
@@ -43,12 +57,16 @@ struct StatusChip: View {
             if let level, AppRules.showsLevel(light: check.light) {
                 LevelMeter(level: level)
             }
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
         }
         .font(.callout)
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background(Capsule().fill(Color.primary.opacity(0.06)))
-        .accessibilityHint(help)
     }
 
     @ViewBuilder private var indicator: some View {

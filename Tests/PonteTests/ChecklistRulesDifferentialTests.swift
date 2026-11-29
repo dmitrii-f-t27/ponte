@@ -200,6 +200,11 @@ private typealias PL = AppRulesLegacy
                             log.check(PF.listenerBanner(runState: run, mark: mark, msBad: ms, shown: shown, dismissed: dismissed),
                                       PL.listenerBanner(runState: run, mark: mark, msBad: ms, shown: shown, dismissed: dismissed),
                                       describe(run, mark, ms, shown, dismissed))
+                            for otherErr in bools {
+                                log.check(PF.listenerBannerGuarded(runState: run, mark: mark, msBad: ms, shown: shown, dismissed: dismissed, otherErrorShown: otherErr),
+                                          PL.listenerBannerGuarded(runState: run, mark: mark, msBad: ms, shown: shown, dismissed: dismissed, otherErrorShown: otherErr),
+                                          describe(run, mark, ms, shown, dismissed, otherErr))
+                            }
                         }
                     }
                 }
@@ -210,10 +215,13 @@ private typealias PL = AppRulesLegacy
             let tick = r.int64(Int64.min...Int64.max), open = r.bool(), run = r.int32(-1...5)
             log.check(PF.pollReadsListeners(tick: tick, sheetOpen: open, runState: run),
                       PL.pollReadsListeners(tick: tick, sheetOpen: open, runState: run), describe(tick, open, run))
-            let ms = r.int64(-100_000...100_000), mark = r.int32(-1...5), dismissed = r.bool()
+            let ms = r.int64(-100_000...100_000), mark = r.int32(-1...5), dismissed = r.bool(), otherErr = r.bool()
             log.check(PF.listenerBanner(runState: run, mark: mark, msBad: ms, shown: open, dismissed: dismissed),
                       PL.listenerBanner(runState: run, mark: mark, msBad: ms, shown: open, dismissed: dismissed),
                       describe(run, mark, ms, open, dismissed))
+            log.check(PF.listenerBannerGuarded(runState: run, mark: mark, msBad: ms, shown: open, dismissed: dismissed, otherErrorShown: otherErr),
+                      PL.listenerBannerGuarded(runState: run, mark: mark, msBad: ms, shown: open, dismissed: dismissed, otherErrorShown: otherErr),
+                      describe(run, mark, ms, open, dismissed, otherErr))
         }
         log.finish(minimumCases: 200_000)
     }
