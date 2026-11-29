@@ -435,6 +435,18 @@ private struct Samples {
         #expect(ui_wizard_show_on_launch(true, 3))
         #expect([0, 13, 14, 16, 30, 40, 41, 99].map { ui_translation_font_size(Int32($0)) } == [24, 24, 16, 16, 30, 40, 40, 40])
         #expect(ui_overlay_line_count(5, 130, 24) == 2 && ui_overlay_line_count(5, 90, 40) == 1)
+        #expect(ui_blackhole_state(true, false) == UI_BH_READY)
+        #expect(ui_blackhole_state(false, true) == UI_BH_NEEDS_RELOAD)
+        #expect(ui_blackhole_state(false, false) == UI_BH_MISSING)
+        #expect(ui_blackhole_state_light(UI_BH_READY) == UI_LIGHT_OK)
+        #expect(ui_blackhole_state_light(UI_BH_NEEDS_RELOAD) == UI_LIGHT_WARN)
+        #expect(ui_blackhole_state_light(UI_BH_MISSING) == UI_LIGHT_BAD)
+        #expect(ui_blackhole_action(UI_BH_MISSING, false) == UI_BHA_INSTALL_AND_RELOAD)
+        #expect(ui_blackhole_action(UI_BH_NEEDS_RELOAD, false) == UI_BHA_RELOAD_ONLY)
+        #expect(ui_blackhole_action(UI_BH_MISSING, true) == UI_BHA_NONE)
+        #expect(ui_blackhole_banner_clears(true, true) && !ui_blackhole_banner_clears(true, false))
+        #expect(dv_blackhole_pkg_ok(Int64(DV_BLACKHOLE_PKG_BYTES), true, true))
+        #expect(!dv_blackhole_pkg_ok(Int64(DV_BLACKHOLE_PKG_BYTES) - 1, true, true))
     }
 }
 

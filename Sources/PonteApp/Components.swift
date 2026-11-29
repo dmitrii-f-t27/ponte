@@ -259,6 +259,46 @@ struct CommandBox: View {
     }
 }
 
+/// Built-in 1-click BlackHole setup or `coreaudiod` reload button used across Wizard, Settings, and Checklist.
+struct BlackHoleActionButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let state = model.blackHoleState
+        let action = AppRules.blackHoleAction(state: state, busy: model.reloadingCoreAudio)
+        let isReload = state == AppRules.BH_NEEDS_RELOAD
+        let title = isReload ? "Перезапустить звук macOS…" : "Установить BlackHole и перезапустить звук…"
+        let icon = isReload ? "arrow.clockwise.circle.fill" : "arrow.down.circle.fill"
+
+        if state != AppRules.BH_READY {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await model.runBlackHoleSetup() }
+                    } label: {
+                        Label(title, systemImage: icon)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(action == AppRules.BHA_NONE)
+
+                    if model.reloadingCoreAudio {
+                        ProgressView().controlSize(.small)
+                        Text("Применяется…")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let error = model.reloadCoreAudioError {
+                    Text(error)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+}
+
 /// App icon for a bundle ID, for the source menu.
 enum AppIcons {
     @MainActor private static var cache: [String: NSImage] = [:]

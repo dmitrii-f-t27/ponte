@@ -135,6 +135,12 @@ This is a work in progress. These parts are verified on a Mac:
   - distribution: `scripts/make-dmg.sh` builds `dist/Ponte-<version>-macos-arm64.dmg` as an unsigned `.dmg` container holding ad-hoc signed `Ponte.app`, an `Applications` symlink, and `КАК УСТАНОВИТЬ.txt`.
 
   Checked locally: 13 specs, 100 spec test blocks; `swift test` 360 tests.
+- 0.1.19: BlackHole HAL driver reload detection, built-in 1-click installer, and dynamic call-output attach:
+  - specs and generated C: `dv_ends_with_row_ci`, `dv_is_blackhole_driver`, `dv_has_blackhole_driver`, and `dv_blackhole_pkg_ok` (`DV_BLACKHOLE_PKG_BYTES = 103021`, `device_rules.t27`, `ponte_tables.py`); `UI_BH_*` states, `UI_BHA_*` actions (`ui_blackhole_action`), and `ui_blackhole_banner_clears` (`ui_rules.t27`);
+  - audio and HAL lifecycle (`PonteAudio`, `AudioProbe`): `BlackHoleCheck.isDriverOnDisk()`, SHA-256 + `pkgutil --check-signature` verification (`verifyPackage(at:)`), 1-click `installAndReload()` / `reloadCoreAudio()` (`killall -9 coreaudiod`), and `kAudioHardwarePropertyDevices` / `kAudioHardwarePropertyServiceRestarted` observers in `CoreAudioDeviceCatalog`, `AppAudioTapSource`, and `MicSource`;
+  - app and UI (`PonteApp`): `TranslationLane.setPlayer(_:)` attaches BlackHole dynamically during a live call and auto-clears `BAN_NO_BLACKHOLE`; built-in setup button across `SetupWizardView`, `SettingsView`, and `ChecklistView` (plus «Открыть настройки» for Accessibility in the wizard).
+
+  Checked locally: 13 specs, 102 spec test blocks; `swift test` 363 tests.
 - The camera extension up to 0.1.13: its WebAssembly equals the native C bit for bit (`node camera/test/wasm-vectors.mjs`), and in a headless Chrome with a fake camera and SwiftShader the shader's colours equal `cm_apply_pixel` (`node camera/test/e2e.mjs`, also with Ponte's own link: `PONTE_LINK=1`). On the owner's Mac (BrowserOS, real camera, Apple GPU) 0.1.13 logged «passing frames unchanged [object DOMException]»; its cause is still not known. 0.1.14 reports the failing step and the error, recovers by itself and never hands Meet a closed frame. Checked locally:
   - the WebAssembly equals the native C (157 845 cases);
   - e2e with the fake camera passes, with Ponte's own link too: the shader equals `cm_apply_pixel` within 0/255;

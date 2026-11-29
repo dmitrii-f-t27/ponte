@@ -87,6 +87,7 @@ public final class AppAudioTapSource: AudioSource {
     private var attachedObjects: [AudioObjectID] = []
 
     private var processListListener: AudioObjectPropertyListenerBlock?
+    private var serviceRestartedListener: AudioObjectPropertyListenerBlock?
     private var tapFormatListener: AudioObjectPropertyListenerBlock?
     private var reconcileGeneration = 0
     /// Rebuilds in a row that failed (AudioRules.rebuildFailuresNext); the next try waits AudioRules.restartDelayMs.
@@ -402,13 +403,31 @@ public final class AppAudioTapSource: AudioSource {
         }
         try HAL.check(AudioObjectAddPropertyListenerBlock(HAL.system, &addr, control, block), "listen process list")
         processListListener = block
+
+        var restartAddr = HAL.address(kAudioHardwarePropertyServiceRestarted)
+        let restartBlock: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            self?.scheduleReconcile(force: true)
+        }
+        do {
+            try HAL.check(AudioObjectAddPropertyListenerBlock(HAL.system, &restartAddr, control, restartBlock), "listen service restarted")
+            serviceRestartedListener = restartBlock
+        } catch {
+            removeProcessListListener()
+            throw error
+        }
     }
 
     private func removeProcessListListener() {
-        guard let block = processListListener else { return }
-        var addr = HAL.address(kAudioHardwarePropertyProcessObjectList)
-        AudioObjectRemovePropertyListenerBlock(HAL.system, &addr, control, block)
-        processListListener = nil
+        if let block = processListListener {
+            var addr = HAL.address(kAudioHardwarePropertyProcessObjectList)
+            AudioObjectRemovePropertyListenerBlock(HAL.system, &addr, control, block)
+            processListListener = nil
+        }
+        if let block = serviceRestartedListener {
+            var addr = HAL.address(kAudioHardwarePropertyServiceRestarted)
+            AudioObjectRemovePropertyListenerBlock(HAL.system, &addr, control, block)
+            serviceRestartedListener = nil
+        }
     }
 
     private func addTapFormatListener() throws {

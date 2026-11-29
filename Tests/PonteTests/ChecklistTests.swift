@@ -9,10 +9,12 @@ import Testing
 
 @Suite("Checklist «Перед звонком»") struct ChecklistTests {
     private func facts(_ status: Int32, app: String? = "BrowserOS (Meet)", device: String? = "BlackHole 2ch",
-                       kind: Int = AudioRules.kindBlackHole, headphones: Bool = false, mic: Int32 = AppRules.MICSRC_AUTO) -> ChecklistFacts {
+                       kind: Int = AudioRules.kindBlackHole, headphones: Bool = false, mic: Int32 = AppRules.MICSRC_AUTO,
+                       driverOnDisk: Bool = false) -> ChecklistFacts {
         ChecklistFacts(listenStatus: status, listenAppName: app, listenDeviceName: device, listenDeviceKind: kind,
                        listeningName: headphones ? "AirPods Pro" : "MacBook Pro Speakers", headphonesLike: headphones,
-                       micName: "MacBook Pro Microphone", micSource: mic, pttKeyShort: PTTKey.rightOption.short)
+                       micName: "MacBook Pro Microphone", micSource: mic, pttKeyShort: PTTKey.rightOption.short,
+                       blackHoleDriverOnDisk: driverOnDisk)
     }
 
     @Test func rowsInOrderWithReminders() {
@@ -52,6 +54,12 @@ import Testing
         let missing = Checklist.items(facts(AppRules.LISTEN_NO_BLACKHOLE, app: nil, device: nil))[0]
         #expect(missing.mark == .bad)
         #expect(missing.detail.contains(BlackHoleCheck.installCommand))
+
+        let needsReload = Checklist.items(facts(AppRules.LISTEN_NO_BLACKHOLE, app: nil, device: nil, driverOnDisk: true))[0]
+        #expect(needsReload.mark == .bad)
+        #expect(needsReload.detail.contains("перезапущена"))
+        #expect(needsReload.detail.contains(BlackHoleCheck.reloadCommand))
+        #expect(!needsReload.detail.contains(BlackHoleCheck.installCommand))
 
         #expect(Checklist.items(facts(AppRules.LISTEN_UNKNOWN))[0].mark == .unknown)
         // The banner during a call says what the row says.

@@ -486,6 +486,29 @@ public enum AudioRules {
         return dv_is_blackhole(&t.bytes, t.off(0), t.len(0))
     }
 
+    /// BlackHole HAL driver bundle on disk: ends with ".driver" (case-insensitive) and contains "blackhole".
+    public static func isBlackHoleDriver(name: String) -> Bool {
+        var t = DeviceText([name])
+        return dv_is_blackhole_driver(&t.bytes, t.off(0), t.len(0))
+    }
+
+    /// True if any directory entry is a BlackHole `.driver` bundle.
+    public static func hasBlackHoleDriver(entries: [String]) -> Bool {
+        var start = 0
+        while start < entries.count {
+            let end = min(start + DeviceText.listMax, entries.count)
+            var t = DeviceText(Array(entries[start..<end]))
+            if dv_has_blackhole_driver(&t.bytes, &t.offsets, &t.lengths, t.count) { return true }
+            start = end
+        }
+        return false
+    }
+
+    /// Integrity verification for the official BlackHole 2ch `.pkg` installer.
+    public static func blackHolePkgOK(sizeBytes: Int, shaMatches: Bool, sigOK: Bool) -> Bool {
+        dv_blackhole_pkg_ok(Int64(sizeBytes), shaMatches, sigOK)
+    }
+
     public static func isPonteAggregate(uid: String) -> Bool {
         var t = DeviceText([uid])
         return dv_is_ponte_aggregate(&t.bytes, t.off(0), t.len(0))

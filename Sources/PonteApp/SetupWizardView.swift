@@ -326,7 +326,10 @@ struct SetupWizardView: View {
                     detail: "Чтобы клавиша push-to-talk работала, когда активно окно звонка.",
                     check: Check(light: AppRules.accessibilityLight(granted: model.accessibilityGranted))) {
                 if !model.accessibilityGranted {
-                    Button("Разрешить…") { model.requestAccessibility() }
+                    HStack(spacing: 8) {
+                        Button("Разрешить…") { model.requestAccessibility() }
+                        Button("Открыть настройки") { Permissions.openPrivacySettings("Privacy_Accessibility") }
+                    }
                 }
             }
         }
@@ -385,21 +388,46 @@ struct SetupWizardView: View {
 
     private var blackHole: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("BlackHole — бесплатный виртуальный микрофон. Ponte говорит в него по-португальски, а звонилка берёт его как микрофон.")
+            Text("BlackHole — бесплатный виртуальный микрофон. Ponte отправляет в него перевод вашей речи, а звонилка берёт его как микрофон.")
                 .fixedSize(horizontal: false, vertical: true)
-            if let device = model.blackHoleDevice {
-                Label("Найден: \(device.name)", systemImage: "checkmark.circle.fill")
+            switch model.blackHoleState {
+            case AppRules.BH_READY:
+                Label("Найден: \(model.blackHoleDevice?.name ?? "BlackHole")", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                     .font(.headline)
-            } else {
+            case AppRules.BH_NEEDS_RELOAD:
+                Label("Установлен — нужно перезапустить звук macOS", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .font(.headline)
+                Text("macOS загружает новые аудиодрайверы только при запуске звуковой службы — ожидание минуты не поможет. Перезапуск займёт ~1 с (звук на мгновение прервётся).")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                BlackHoleActionButton()
+                Text("Или вручную в Терминале:")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                CommandBox(command: BlackHoleCheck.reloadCommand)
+                Text("Либо перезагрузите Мак.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            default:
                 Label("Не установлен", systemImage: "xmark.circle.fill")
                     .foregroundStyle(.red)
                     .font(.headline)
-                Text("Откройте Терминал, вставьте команду и введите пароль администратора:")
-                CommandBox(command: "brew install --cask blackhole-2ch")
-                Text("Нужен Homebrew (brew.sh). Если после установки BlackHole не появился через минуту, перезагрузите Мак.")
+                BlackHoleActionButton()
+                Text("Скачает официальный подписанный драйвер BlackHole 2ch и запросит пароль администратора macOS — Терминал и Homebrew не нужны.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Или вручную в Терминале (через Homebrew):")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                CommandBox(command: BlackHoleCheck.installCommand)
+                Text("Нужен Homebrew (brew.sh). Команда установит BlackHole и сразу перезапустит звуковую службу macOS без перезагрузки Мака.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Button("Проверить снова") { model.refreshCatalogs() }
         }

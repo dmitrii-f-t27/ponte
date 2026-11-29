@@ -75,10 +75,17 @@ private struct DevicesSettings: View {
                 }
             }
 
-            if model.blackHoleDevice == nil {
-                Section("BlackHole не установлен") {
-                    Text("Виртуальный микрофон для звонилки. Установите его в Терминале (нужен пароль администратора):")
-                    CommandBox(command: "brew install --cask blackhole-2ch")
+            if model.blackHoleState != AppRules.BH_READY {
+                let needsReload = model.blackHoleState == AppRules.BH_NEEDS_RELOAD
+                Section(needsReload ? "BlackHole установлен — перезапустите звук" : "BlackHole не установлен") {
+                    Text(needsReload
+                         ? "Драйвер уже на Маке, но звуковая служба macOS его ещё не подхватила. Перезапуск займёт ~1 с."
+                         : "Виртуальный микрофон для звонилки. Установите одной кнопкой (Терминал и Homebrew не нужны):")
+                    BlackHoleActionButton()
+                    Text("Или вручную в Терминале:")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    CommandBox(command: needsReload ? BlackHoleCheck.reloadCommand : BlackHoleCheck.installCommand)
                     Button("Проверить снова") { model.refreshCatalogs() }
                 }
             }

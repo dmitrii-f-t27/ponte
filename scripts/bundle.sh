@@ -15,25 +15,28 @@ swift build -c release --package-path "$ROOT" --scratch-path "$SCRATCH" --produc
 BIN_DIR="$(swift build -c release --package-path "$ROOT" --scratch-path "$SCRATCH" --show-bin-path)"
 
 echo "==> assembling $APP"
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN_DIR/Ponte" "$APP/Contents/MacOS/Ponte"
-cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
-printf 'APPL????' > "$APP/Contents/PkgInfo"
+STAGE="$(mktemp -d /private/tmp/ponte-bundle.XXXXXX)"
+trap 'rm -rf "$STAGE"' EXIT
+STAGE_APP="$STAGE/Ponte.app"
+
+mkdir -p "$STAGE_APP/Contents/MacOS" "$STAGE_APP/Contents/Resources"
+cp -X "$BIN_DIR/Ponte" "$STAGE_APP/Contents/MacOS/Ponte"
+cp -X "$ROOT/Resources/Info.plist" "$STAGE_APP/Contents/Info.plist"
+printf 'APPL????' > "$STAGE_APP/Contents/PkgInfo"
 if [[ -f "$ROOT/Resources/AppIcon.icns" ]]; then
-    cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+    cp -X "$ROOT/Resources/AppIcon.icns" "$STAGE_APP/Contents/Resources/AppIcon.icns"
 fi
 # The Ponte Camera extension (camera/extension, with cm.wasm built from the camera spec by camera/build-wasm.sh):
 # Ponte copies it to ~/Library/Application Support/Ponte/PonteCamera, which BrowserOS loads unpacked.
-rm -rf "$APP/Contents/Resources/PonteCamera"
-cp -R "$ROOT/camera/extension" "$APP/Contents/Resources/PonteCamera"
+ditto --norsrc --noextattr --noacl "$ROOT/camera/extension" "$STAGE_APP/Contents/Resources/PonteCamera"
 # SwiftPM resource bundles, if any target ever declares resources.
 shopt -s nullglob
 for bundle in "$BIN_DIR"/*.bundle "$BIN_DIR"/*.resources; do
-    cp -R "$bundle" "$APP/Contents/Resources/"
+    ditto --norsrc --noextattr --noacl "$bundle" "$STAGE_APP/Contents/Resources/$(basename "$bundle")"
 done
 shopt -u nullglob
-plutil -lint "$APP/Contents/Info.plist" >/dev/null
+xattr -cr "$STAGE_APP" 2>/dev/null || true
+plutil -lint "$STAGE_APP/Contents/Info.plist" >/dev/null
 
 IDENTITY="${PONTE_SIGN:-}"
 if [[ -z "$IDENTITY" ]]; then
@@ -44,11 +47,15 @@ ENTITLEMENTS="$ROOT/Resources/Ponte.entitlements"
 if [[ -n "$IDENTITY" ]]; then
     echo "==> codesign with Apple Development identity $IDENTITY"
     codesign --force --options runtime --timestamp=none \
-        --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$APP"
+        --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$STAGE_APP"
 else
     echo "==> no Apple Development identity: ad-hoc signature (TCC may ask again after each rebuild)"
-    codesign --force --options runtime --entitlements "$ENTITLEMENTS" --sign - "$APP"
+    codesign --force --options runtime --entitlements "$ENTITLEMENTS" --sign - "$STAGE_APP"
 fi
-codesign --verify --strict "$APP"
+codesign --verify --strict "$STAGE_APP"
+
+mkdir -p "$(dirname "$APP")"
+rm -rf "$APP"
+cp -R "$STAGE_APP" "$APP"
 
 echo "$APP"

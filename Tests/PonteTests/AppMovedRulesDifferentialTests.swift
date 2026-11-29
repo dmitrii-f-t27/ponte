@@ -362,9 +362,19 @@ private typealias L = AppRulesLegacy
             for n in Array(Int32(-2)...Int32(3)) + [Int32.min, Int32.max] {
                 log.check(F.packsBannerClears(shown: a, translatorsFailed: n), L.packsBannerClears(shown: a, translatorsFailed: n), "\(a) \(n)")
             }
+            for b in bools {
+                log.check(F.blackHoleState(found: a, driverOnDisk: b), L.blackHoleState(found: a, driverOnDisk: b), "bhState \(a) \(b)")
+                log.check(F.blackHoleBannerClears(shown: a, hasCallOutput: b), L.blackHoleBannerClears(shown: a, hasCallOutput: b), "bhClear \(a) \(b)")
+            }
             log.check(F.hearPickFailed(systemIsPicked: a), L.hearPickFailed(systemIsPicked: a), "\(a)")
             log.check(F.listenerTickReadsDevices(sheetOpen: a), L.listenerTickReadsDevices(sheetOpen: a), "\(a)")
         } }
+        for state in Int32(-1)...3 {
+            log.check(F.blackHoleStateLight(state: state), L.blackHoleStateLight(state: state), "bhLight \(state)")
+            for busy in bools {
+                log.check(F.blackHoleAction(state: state, busy: busy), L.blackHoleAction(state: state, busy: busy), "bhAct \(state) \(busy)")
+            }
+        }
         for n in Array(Int32(-5)...Int32(1100)) + [Int32.min, Int32.max, Int32.max - 1] {
             log.check(F.nextAttempt(n), L.nextAttempt(n), "\(n)")
             log.check(F.attemptAllowed(n), L.attemptAllowed(n), "\(n)")

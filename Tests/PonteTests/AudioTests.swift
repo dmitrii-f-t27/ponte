@@ -699,6 +699,43 @@ private final class FakeCatalog: AudioDeviceCatalog {
         #expect(R.appSortOrder(ranks: [3, 0, 3, 3, 1, 3], names: ["notes", "Zoom", "Music", "Notes", "x", "notes"]) == [1, 4, 2, 0, 3, 5])
         #expect(R.appSortOrder(ranks: [], names: []) == [])
     }
+
+    @Test func blackHoleDriverOnDiskAndPkgVerification() throws {
+        #expect(R.isBlackHoleDriver(name: "BlackHole2ch.driver"))
+        #expect(R.isBlackHoleDriver(name: "BlackHole16ch.DRIVER"))
+        #expect(!R.isBlackHoleDriver(name: "ParrotAudioPlugin.driver"))
+        #expect(!R.isBlackHoleDriver(name: "BlackHole2ch.pkg"))
+        #expect(!R.isBlackHoleDriver(name: ".driver"))
+        #expect(R.hasBlackHoleDriver(entries: ["ParrotAudioPlugin.driver", "BlackHole2ch.driver"]))
+        #expect(!R.hasBlackHoleDriver(entries: ["ParrotAudioPlugin.driver", "BlackHole2ch.pkg"]))
+        #expect(R.blackHolePkgOK(sizeBytes: 103_021, shaMatches: true, sigOK: true))
+        #expect(!R.blackHolePkgOK(sizeBytes: 103_020, shaMatches: true, sigOK: true))
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ponte-bh-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let emptyDir = root.appendingPathComponent("empty")
+        let otherDir = root.appendingPathComponent("other")
+        let bhDir = root.appendingPathComponent("bh")
+        try FileManager.default.createDirectory(at: emptyDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: otherDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: bhDir, withIntermediateDirectories: true)
+
+        #expect(!BlackHoleCheck.isDriverOnDisk(in: [emptyDir.path, root.appendingPathComponent("missing").path]))
+
+        try FileManager.default.createDirectory(at: otherDir.appendingPathComponent("ParrotAudioPlugin.driver"), withIntermediateDirectories: true)
+        try Data("pkg".utf8).write(to: otherDir.appendingPathComponent("BlackHole2ch.pkg"))
+        #expect(!BlackHoleCheck.isDriverOnDisk(in: [otherDir.path]))
+
+        try FileManager.default.createDirectory(at: bhDir.appendingPathComponent("BlackHole2ch.driver"), withIntermediateDirectories: true)
+        #expect(BlackHoleCheck.isDriverOnDisk(in: [emptyDir.path, bhDir.path]))
+
+        let bogusPkg = root.appendingPathComponent("fake.pkg")
+        try Data("not-a-pkg".utf8).write(to: bogusPkg)
+        #expect(!BlackHoleCheck.verifyPackage(at: root.appendingPathComponent("absent.pkg")))
+        #expect(!BlackHoleCheck.verifyPackage(at: bogusPkg))
+    }
 }
 
 private extension Double {

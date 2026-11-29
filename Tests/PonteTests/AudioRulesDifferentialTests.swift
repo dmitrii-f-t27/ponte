@@ -449,6 +449,24 @@ private typealias L = AudioRulesLegacy
             log.check(F.echoRisk(kind: kind), L.echoRisk(kind: kind), "\(kind)")
             log.check(F.isExcludedForMonitoring(kind: kind), L.isExcludedForMonitoring(kind: kind), "\(kind)")
         }
+        let driverSamples = ["BlackHole2ch.driver", "BlackHole16ch.DRIVER", "ParrotAudioPlugin.driver",
+                             "BlackHole2ch.pkg", ".driver", "BlackHole2ch.driver.bak", "", "My BlackHole.Driver"]
+        for entry in Self.names + driverSamples {
+            log.check(F.isBlackHoleDriver(name: entry), L.isBlackHoleDriver(name: entry), entry)
+        }
+        for _ in 0..<2_000 {
+            let n = r.int(0...8)
+            let entries = (0..<n).map { _ in r.pick(driverSamples + ["Foo.driver", r.text(maxPieces: 3)]) }
+            log.check(F.hasBlackHoleDriver(entries: entries), L.hasBlackHoleDriver(entries: entries), "drivers \(n)")
+        }
+        for size in [0, -1, 103020, 103021, 103022] {
+            for sha in [false, true] {
+                for sig in [false, true] {
+                    log.check(F.blackHolePkgOK(sizeBytes: size, shaMatches: sha, sigOK: sig),
+                              L.blackHolePkgOK(sizeBytes: size, shaMatches: sha, sigOK: sig), "pkg \(size) \(sha) \(sig)")
+                }
+            }
+        }
         log.finish(minimumCases: 90_000)
     }
 

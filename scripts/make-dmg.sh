@@ -55,7 +55,7 @@ cat > "$STAGE/КАК УСТАНОВИТЬ.txt" <<'EOF'
 
 1. Перетащите Ponte.app в папку Applications («Программы»). Не запускайте программу прямо с образа.
 2. Первый запуск на новом Mac (сборка без платной нотаризации Apple): если macOS покажет предупреждение, откройте «Системные настройки» → «Конфиденциальность и безопасность» → нажмите «Всё равно открыть» (или выполните в Терминале: xattr -dr com.apple.quarantine /Applications/Ponte.app).
-3. Для передачи перевода в звонок установите виртуальный микрофон BlackHole: brew install --cask blackhole-2ch, и выберите BlackHole 2ch микрофоном в Meet / Zoom / Telegram.
+3. Для передачи перевода в звонок установите виртуальный микрофон BlackHole: прямо в окне Ponte (мастер настройки / «Перед звонком» / Настройки) либо командой brew install --cask blackhole-2ch && sudo killall -9 coreaudiod, и выберите BlackHole 2ch микрофоном в Meet / Zoom / Telegram.
 EOF
 
 hdiutil create -volname "Ponte ${VERSION}" -srcfolder "$STAGE" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$TMP_DMG"

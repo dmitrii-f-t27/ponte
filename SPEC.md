@@ -146,6 +146,18 @@ C через `t27c gen-c`. Swift собирает факты, спрашивае
 `SpeechProbe`. Скрипт `scripts/make-dmg.sh` собирает неподписанный контейнер `.dmg` с ad-hoc подписанным `Ponte.app`,
 симлинком `Applications` и памяткой `КАК УСТАНОВИТЬ.txt`.
 
+0.1.19 (2026-11-29): распознавание установленного драйвера BlackHole до перезапуска `coreaudiod`, встроенная
+установка/перезапуск звуковой службы macOS в один клик и динамическое подключение вывода во время звонка. В
+`device_rules.t27` добавлены `dv_ends_with_row_ci`, `dv_is_blackhole_driver`, `dv_has_blackhole_driver` и проверка
+официального пакета `dv_blackhole_pkg_ok` (`DV_BLACKHOLE_PKG_BYTES = 103021`); в `ui_rules.t27` — состояния
+`UI_BH_MISSING` / `UI_BH_NEEDS_RELOAD` / `UI_BH_READY`, действия `UI_BHA_*` (`ui_blackhole_action`) и автоскрытие
+предупреждения `ui_blackhole_banner_clears`. В `PonteAudio`: `BlackHoleCheck.isDriverOnDisk()`, `verifyPackage(at:)`,
+`installAndReload()`, `reloadCoreAudio()`, наблюдение `kAudioHardwarePropertyDevices` и
+`kAudioHardwarePropertyServiceRestarted` в `CoreAudioDeviceCatalog`, `AppAudioTapSource` и `MicSource`. В `PonteApp`:
+`TranslationLane.setPlayer(_:)` подхватывает появившийся BlackHole на лету и снимает баннер `BAN_NO_BLACKHOLE`; в мастере,
+настройках и «Перед звонком» добавлена встроенная кнопка установки/перезапуска звука (плюс «Открыть настройки» для
+Универсального доступа).
+
 Swift-фасады: в каждом модуле один файл правил (`PonteAudio/AudioRules.swift`, `PonteSpeech/SpeechRules.swift`,
 `PonteApp/AppRules.swift`). Пока C не готов, фасад содержит чистый Swift. При сведении тела фасадов
 заменяются вызовами C из `PonteSpecs`, а Swift-версии уходят в тесты как оракул для сравнительных тестов (как в DiskBloom).

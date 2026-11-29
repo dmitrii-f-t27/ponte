@@ -211,7 +211,7 @@ final class TranslationLane {
     private let makeTranscriber: () -> Transcriber
     private let translator: Translator
     private let synth: SpeechSynth?
-    private let player: AudioPlayer?
+    private var player: AudioPlayer?
     private let memory: ConversationMemory
     private let clock: @Sendable () -> Date
     private let intake: AudioIntake
@@ -381,6 +381,16 @@ final class TranslationLane {
 
     /// «Русские в звонке» (outgoing lane): the microphone also goes to PeerMicGate.
     func setPeerSink(_ sink: ((AVAudioPCMBuffer, Bool) -> Void)?) { intake.setPeerSink(sink) }
+
+    /// Replaces the output player dynamically (for example when BlackHole appears after `coreaudiod` reloads).
+    func setPlayer(_ newPlayer: AudioPlayer?) {
+        if let old = player, old !== newPlayer { old.stopAll() }
+        player = newPlayer
+        guard isRunning else { return }
+        ensureSpeechWorkers()
+        prepareOutput()
+        if ownVoice { intake.setRelay(newPlayer.map { LiveRelay(player: $0) }) }
+    }
 
     /// «Свой голос»: end the owner's speech if the microphone stopped delivering (see AudioIntake.expireOwnTalk).
     func expireOwnTalk(at now: Date) { intake.expireOwnTalk(at: now) }

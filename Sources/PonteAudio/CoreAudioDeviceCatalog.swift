@@ -82,19 +82,58 @@ public final class CoreAudioDeviceCatalog: AudioDeviceCatalog {
         return i >= 0 ? all[i] : nil
     }
 
+    private final class ListenerToken {
+        final class Entry {
+            let selector: AudioObjectPropertySelector
+            let block: AudioObjectPropertyListenerBlock
+            init(selector: AudioObjectPropertySelector, block: @escaping AudioObjectPropertyListenerBlock) {
+                self.selector = selector
+                self.block = block
+            }
+        }
+        var entries: [Entry]
+        init(_ entries: [Entry]) { self.entries = entries }
+        func removeAll() {
+            for entry in entries {
+                var addr = HAL.address(entry.selector)
+                AudioObjectRemovePropertyListenerBlock(HAL.system, &addr, DispatchQueue.main, entry.block)
+            }
+            entries.removeAll()
+        }
+        deinit { removeAll() }
+    }
+
     /// Calls `handler` on the main queue whenever the Mac's system output changes. Keep the returned token;
     /// pass it to `stopObserving` to stop.
     public func observeDefaultOutput(_ handler: @escaping () -> Void) -> AnyObject? {
-        var addr = HAL.address(kAudioHardwarePropertyDefaultOutputDevice)
-        let block: AudioObjectPropertyListenerBlock = { _, _ in handler() }
-        guard AudioObjectAddPropertyListenerBlock(HAL.system, &addr, DispatchQueue.main, block) == noErr else { return nil }
-        return block as AnyObject
+        observeSystem([kAudioHardwarePropertyDefaultOutputDevice], handler: handler)
+    }
+
+    /// Calls `handler` on the main queue whenever HAL devices change or `coreaudiod` restarts.
+    public func observeDevices(_ handler: @escaping () -> Void) -> AnyObject? {
+        observeSystem([kAudioHardwarePropertyDevices, kAudioHardwarePropertyServiceRestarted], handler: handler)
+    }
+
+    private func observeSystem(_ selectors: [AudioObjectPropertySelector], handler: @escaping () -> Void) -> AnyObject? {
+        var added: [ListenerToken.Entry] = []
+        for selector in selectors {
+            var addr = HAL.address(selector)
+            let block: AudioObjectPropertyListenerBlock = { _, _ in handler() }
+            guard AudioObjectAddPropertyListenerBlock(HAL.system, &addr, DispatchQueue.main, block) == noErr else {
+                for entry in added {
+                    var a = HAL.address(entry.selector)
+                    AudioObjectRemovePropertyListenerBlock(HAL.system, &a, DispatchQueue.main, entry.block)
+                }
+                return nil
+            }
+            added.append(.init(selector: selector, block: block))
+        }
+        return ListenerToken(added)
     }
 
     public func stopObserving(_ token: AnyObject) {
-        guard let block = token as? AudioObjectPropertyListenerBlock else { return }
-        var addr = HAL.address(kAudioHardwarePropertyDefaultOutputDevice)
-        AudioObjectRemovePropertyListenerBlock(HAL.system, &addr, DispatchQueue.main, block)
+        guard let listenerToken = token as? ListenerToken else { return }
+        listenerToken.removeAll()
     }
 
     /// Makes the device the Mac's system output, as the Sound menu does: Ponte's Russian voice and the call app follow it.

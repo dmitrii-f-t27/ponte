@@ -335,6 +335,26 @@ enum AppRules {
 
     static func blackHoleLight(found: Bool) -> Int32 { ui_blackhole_light(found) }
 
+    static let BH_MISSING: Int32 = UI_BH_MISSING
+    static let BH_NEEDS_RELOAD: Int32 = UI_BH_NEEDS_RELOAD
+    static let BH_READY: Int32 = UI_BH_READY
+
+    static let BHA_NONE: Int32 = UI_BHA_NONE
+    static let BHA_INSTALL_AND_RELOAD: Int32 = UI_BHA_INSTALL_AND_RELOAD
+    static let BHA_RELOAD_ONLY: Int32 = UI_BHA_RELOAD_ONLY
+
+    static func blackHoleState(found: Bool, driverOnDisk: Bool) -> Int32 {
+        ui_blackhole_state(found, driverOnDisk)
+    }
+
+    static func blackHoleStateLight(state: Int32) -> Int32 {
+        ui_blackhole_state_light(state)
+    }
+
+    static func blackHoleAction(state: Int32, busy: Bool) -> Int32 {
+        ui_blackhole_action(state, busy)
+    }
+
     /// Models (transcribers + translator) light, from the last start attempt.
     static func modelsLight(runState: Int32, everStarted: Bool, lanesStarted: Int32, lanesFailed: Int32) -> Int32 {
         ui_models_light(runState, everStarted, lanesStarted, lanesFailed)
@@ -847,6 +867,9 @@ enum AppRules {
     }
     static func hearPickClearsHeadphones(hasSaved: Bool) -> Bool { ui_hear_pick_clears_headphones(hasSaved) }
     static func packsBannerClears(shown: Bool, translatorsFailed: Int32) -> Bool { ui_packs_banner_clears(shown, translatorsFailed) }
+    static func blackHoleBannerClears(shown: Bool, hasCallOutput: Bool) -> Bool {
+        ui_blackhole_banner_clears(shown, hasCallOutput)
+    }
     static func hearPickFailed(systemIsPicked: Bool) -> Bool { ui_hear_pick_failed(systemIsPicked) }
     static func listenerTickReadsDevices(sheetOpen: Bool) -> Bool { ui_listener_tick_reads_devices(sheetOpen) }
     static let PEERNOTE_NOT_RUNNING: Int32 = UI_PEERNOTE_NOT_RUNNING

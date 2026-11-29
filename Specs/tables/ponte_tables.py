@@ -28,6 +28,7 @@ DEVICE_WORDS = [
     ("APP_SUFFIX", ".app"),
     ("PID_PREFIX", "pid."),                  # fallback owner ID of a process without a bundle ID
     ("PONTE_ID", "app.ponte.translator"),    # Ponte's bundle ID: another Ponte instance is never a call app's reader
+    ("DRIVER_SUFFIX", ".driver"),
 ]
 # knownCallAppBundleIDs / knownCallAppLabels (AudioRules), sorted by bundle ID.
 CALL_APPS = [
@@ -77,6 +78,8 @@ DEVICE_FIXTURES = [
     ("NOTES", "notes"), ("ZOOM_NAME", "Zoom"), ("MUSIC_NAME", "Music"), ("NOTES_CAP", "Notes"),
     ("PONTE_ID", "app.ponte.translator"), ("AIRPODS_PRO", "AirPods Pro"), ("EXT_MIC", "External Microphone"),
     ("JABRA", "Jabra Evolve"),
+    ("BH_2CH_DRIVER", "BlackHole2ch.driver"), ("BH_16CH_DRIVER_UPPER", "BlackHole16ch.DRIVER"),
+    ("PARROT_DRIVER", "ParrotAudioPlugin.driver"), ("BH_PKG", "BlackHole2ch.pkg"), ("DOT_DRIVER", ".driver"),
 ]
 
 # --- segment_rules.t27 --------------------------------------------------------------------------------------
