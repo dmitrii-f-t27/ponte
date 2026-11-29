@@ -141,6 +141,11 @@ This is a work in progress. These parts are verified on a Mac:
   - app and UI (`PonteApp`): `TranslationLane.setPlayer(_:)` attaches BlackHole dynamically during a live call and auto-clears `BAN_NO_BLACKHOLE`; built-in setup button across `SetupWizardView`, `SettingsView`, and `ChecklistView` (plus «Открыть настройки» for Accessibility in the wizard).
 
   Checked locally: 13 specs, 102 spec test blocks; `swift test` 363 tests.
+- 0.1.20: automatic default speech-model & Apple Translation pack preparation, clickable status chips, and banner guard:
+  - specs and generated C (`ui_rules.t27`): `UI_MOD_*` status codes, `ui_models_issue`, `ui_models_issue_light`, `ui_models_issue_step`, `ui_auto_prepares_speech`, `ui_auto_downloads_packs`, and `ui_listener_banner_guarded` (prevents `ListenerWarning` from overwriting active error banners such as `BAN_NO_PACKS` after 3 s);
+  - app and UI (`PonteApp`): `AppModel` auto-prepares `[callLanguage, .ru]` speech models on launch/language change/wizard close, auto-requests missing Apple Translation packs via SwiftUI `.translationTask` on `MainView` and `SetupWizardView`, adds «Скачать недостающие пакеты» in the wizard and «Скачать сейчас» on `BAN_NO_PACKS`, and makes `StatusChip` clickable for `Модели` and `BlackHole` with clear failure states and 1-click fixes.
+
+  Checked locally: 13 specs, 103 spec test blocks; `swift test` 366 tests.
 - The camera extension up to 0.1.13: its WebAssembly equals the native C bit for bit (`node camera/test/wasm-vectors.mjs`), and in a headless Chrome with a fake camera and SwiftShader the shader's colours equal `cm_apply_pixel` (`node camera/test/e2e.mjs`, also with Ponte's own link: `PONTE_LINK=1`). On the owner's Mac (BrowserOS, real camera, Apple GPU) 0.1.13 logged «passing frames unchanged [object DOMException]»; its cause is still not known. 0.1.14 reports the failing step and the error, recovers by itself and never hands Meet a closed frame. Checked locally:
   - the WebAssembly equals the native C (157 845 cases);
   - e2e with the fake camera passes, with Ponte's own link too: the shader equals `cm_apply_pixel` within 0/255;

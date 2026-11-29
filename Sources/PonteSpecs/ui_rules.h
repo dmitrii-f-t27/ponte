@@ -170,6 +170,12 @@ static const uint32_t UI_ROW_LENGTHS[5] = { 6, 4, 3, 4, 1 };
 #define UI_LINE_PENDING 2
 #define UI_WORD_MAX 64
 #define UI_KEY_MAX 4096
+#define UI_MOD_OK 0
+#define UI_MOD_BUSY 1
+#define UI_MOD_NO_SPEECH_PERM 2
+#define UI_MOD_NO_PACKS 3
+#define UI_MOD_FAILED 4
+#define UI_MOD_UNKNOWN 5
 #define UI_QUIT_WAIT_MAX_MS 60000
 #define UI_CKI_LISTENER 0
 #define UI_CKI_CALL_MIC 1
@@ -237,6 +243,11 @@ bool ui_wizard_completed_after_close(bool was_completed, bool finished);
 int32_t ui_translation_font_size(int32_t stored);
 int32_t ui_overlay_line_count(int32_t available, int32_t panel_height, int32_t font_size);
 int32_t ui_models_light_all(int32_t run_state, bool ever_started, int32_t lanes_started, int32_t lanes_failed, int32_t translators_failed);
+int32_t ui_models_issue(int32_t run_state, bool busy, bool speech_denied, int32_t missing_packs, bool model_failed, bool ever_started, int32_t lanes_started, int32_t lanes_failed, int32_t translators_failed, bool models_ready);
+int32_t ui_models_issue_light(int32_t issue);
+int32_t ui_models_issue_step(int32_t issue);
+bool ui_auto_prepares_speech(bool test_mode, int32_t speech_perm);
+bool ui_auto_downloads_packs(bool test_mode, bool wizard_shown, int32_t translator_choice, int32_t missing_packs, bool already_prompted);
 bool ui_shows_level(int32_t light);
 bool ui_mic_shows_level(int32_t light, int64_t ms_since_buffer);
 int32_t ui_silence_banner(int32_t source_light, bool already_warned, bool error_shown, bool silence_shown);
@@ -277,6 +288,7 @@ bool ui_checklist_can_start(int32_t run_state);
 bool ui_poll_reads_listeners(int64_t tick, bool sheet_open, int32_t run_state);
 bool ui_listener_streak(int32_t mark);
 int32_t ui_listener_banner(int32_t run_state, int32_t mark, int64_t ms_bad, bool shown, bool dismissed);
+int32_t ui_listener_banner_guarded(int32_t run_state, int32_t mark, int64_t ms_bad, bool shown, bool dismissed, bool other_error_shown);
 int32_t ui_mic_migration(bool migrated, bool has_setting);
 bool ui_listener_dismissed(bool dismissed, bool gone, bool closed, bool streak);
 bool ui_hear_pick_clears_headphones(bool has_saved);
@@ -612,6 +624,72 @@ int32_t ui_overlay_line_count(int32_t available, int32_t panel_height, int32_t f
 
 int32_t ui_models_light_all(int32_t run_state, bool ever_started, int32_t lanes_started, int32_t lanes_failed, int32_t translators_failed) {
     return ui_models_light(run_state, ever_started, lanes_started, (lanes_failed + translators_failed));
+}
+
+int32_t ui_models_issue(int32_t run_state, bool busy, bool speech_denied, int32_t missing_packs, bool model_failed, bool ever_started, int32_t lanes_started, int32_t lanes_failed, int32_t translators_failed, bool models_ready) {
+    if (((run_state == UI_RUN_STARTING) || busy)) {
+        return UI_MOD_BUSY;
+    }
+    if (speech_denied) {
+        return UI_MOD_NO_SPEECH_PERM;
+    }
+    if ((missing_packs > 0)) {
+        return UI_MOD_NO_PACKS;
+    }
+    if (model_failed) {
+        return UI_MOD_FAILED;
+    }
+    if ((run_state == UI_RUN_RUNNING)) {
+        if (((lanes_failed + translators_failed) > 0)) {
+            return UI_MOD_FAILED;
+        }
+        if ((lanes_started > 0)) {
+            return UI_MOD_OK;
+        }
+        return UI_MOD_UNKNOWN;
+    }
+    if (models_ready) {
+        return UI_MOD_OK;
+    }
+    int32_t base = ui_models_light_all(run_state, ever_started, lanes_started, lanes_failed, translators_failed);
+    if ((base == UI_LIGHT_BAD)) {
+        return UI_MOD_FAILED;
+    }
+    if ((base == UI_LIGHT_OK)) {
+        return UI_MOD_OK;
+    }
+    return UI_MOD_UNKNOWN;
+}
+
+int32_t ui_models_issue_light(int32_t issue) {
+    if ((issue == UI_MOD_OK)) {
+        return UI_LIGHT_OK;
+    }
+    if ((issue == UI_MOD_BUSY)) {
+        return UI_LIGHT_BUSY;
+    }
+    if ((((issue == UI_MOD_NO_SPEECH_PERM) || (issue == UI_MOD_NO_PACKS)) || (issue == UI_MOD_FAILED))) {
+        return UI_LIGHT_BAD;
+    }
+    return UI_LIGHT_UNKNOWN;
+}
+
+int32_t ui_models_issue_step(int32_t issue) {
+    if ((issue == UI_MOD_NO_SPEECH_PERM)) {
+        return UI_WZ_PERMISSIONS;
+    }
+    if ((issue == UI_MOD_NO_PACKS)) {
+        return UI_WZ_PACKS;
+    }
+    return UI_WZ_MODELS;
+}
+
+bool ui_auto_prepares_speech(bool test_mode, int32_t speech_perm) {
+    return ((test_mode == false) && (speech_perm == UI_PERM_GRANTED));
+}
+
+bool ui_auto_downloads_packs(bool test_mode, bool wizard_shown, int32_t translator_choice, int32_t missing_packs, bool already_prompted) {
+    return (((((test_mode == false) && (wizard_shown == false)) && (translator_choice == UI_TR_APPLE)) && (missing_packs > 0)) && (already_prompted == false));
 }
 
 bool ui_shows_level(int32_t light) {
@@ -977,6 +1055,14 @@ int32_t ui_listener_banner(int32_t run_state, int32_t mark, int64_t ms_bad, bool
         return UI_LB_NONE;
     }
     return UI_LB_SHOW;
+}
+
+int32_t ui_listener_banner_guarded(int32_t run_state, int32_t mark, int64_t ms_bad, bool shown, bool dismissed, bool other_error_shown) {
+    int32_t step = ui_listener_banner(run_state, mark, ms_bad, shown, dismissed);
+    if ((((step == UI_LB_SHOW) && (shown == false)) && other_error_shown)) {
+        return UI_LB_NONE;
+    }
+    return step;
 }
 
 int32_t ui_mic_migration(bool migrated, bool has_setting) {
@@ -1579,6 +1665,46 @@ void test_ui_blackhole_reload_rules(void) {
     assert((ui_blackhole_banner_clears(true, true) == true));
 }
 
+void test_ui_models_auto_and_banner_guard(void) {
+    assert((ui_models_issue(UI_RUN_STARTING, false, true, 2, true, false, 0, 0, 0, false) == UI_MOD_BUSY));
+    assert((ui_models_issue(UI_RUN_IDLE, true, true, 2, true, false, 0, 0, 0, false) == UI_MOD_BUSY));
+    assert((ui_models_issue(UI_RUN_IDLE, false, true, 2, true, false, 0, 0, 0, false) == UI_MOD_NO_SPEECH_PERM));
+    assert((ui_models_issue(UI_RUN_IDLE, false, false, 1, true, false, 0, 0, 0, false) == UI_MOD_NO_PACKS));
+    assert((ui_models_issue(UI_RUN_IDLE, false, false, 0, true, false, 0, 0, 0, false) == UI_MOD_FAILED));
+    assert((ui_models_issue(UI_RUN_RUNNING, false, false, 0, false, true, 2, 0, 1, true) == UI_MOD_FAILED));
+    assert((ui_models_issue(UI_RUN_RUNNING, false, false, 0, false, true, 2, 1, 0, true) == UI_MOD_FAILED));
+    assert((ui_models_issue(UI_RUN_RUNNING, false, false, 0, false, true, 1, 0, 0, false) == UI_MOD_OK));
+    assert((ui_models_issue(UI_RUN_RUNNING, false, false, 0, false, true, 0, 0, 0, false) == UI_MOD_UNKNOWN));
+    assert((ui_models_issue(UI_RUN_IDLE, false, false, 0, false, false, 0, 0, 0, true) == UI_MOD_OK));
+    assert((ui_models_issue(UI_RUN_IDLE, false, false, 0, false, true, 1, 1, 0, false) == UI_MOD_FAILED));
+    assert((ui_models_issue(UI_RUN_IDLE, false, false, 0, false, true, 2, 0, 0, false) == UI_MOD_OK));
+    assert((ui_models_issue(UI_RUN_IDLE, false, false, 0, false, false, 0, 0, 0, false) == UI_MOD_UNKNOWN));
+    assert((ui_models_issue_light(UI_MOD_OK) == UI_LIGHT_OK));
+    assert((ui_models_issue_light(UI_MOD_BUSY) == UI_LIGHT_BUSY));
+    assert((ui_models_issue_light(UI_MOD_NO_SPEECH_PERM) == UI_LIGHT_BAD));
+    assert((ui_models_issue_light(UI_MOD_NO_PACKS) == UI_LIGHT_BAD));
+    assert((ui_models_issue_light(UI_MOD_FAILED) == UI_LIGHT_BAD));
+    assert((ui_models_issue_light(UI_MOD_UNKNOWN) == UI_LIGHT_UNKNOWN));
+    assert((ui_models_issue_step(UI_MOD_NO_SPEECH_PERM) == UI_WZ_PERMISSIONS));
+    assert((ui_models_issue_step(UI_MOD_NO_PACKS) == UI_WZ_PACKS));
+    assert((ui_models_issue_step(UI_MOD_FAILED) == UI_WZ_MODELS));
+    assert((ui_models_issue_step(UI_MOD_OK) == UI_WZ_MODELS));
+    assert((ui_auto_prepares_speech(false, UI_PERM_GRANTED) == true));
+    assert((ui_auto_prepares_speech(true, UI_PERM_GRANTED) == false));
+    assert((ui_auto_prepares_speech(false, UI_PERM_NOT_ASKED) == false));
+    assert((ui_auto_downloads_packs(false, false, UI_TR_APPLE, 1, false) == true));
+    assert((ui_auto_downloads_packs(true, false, UI_TR_APPLE, 1, false) == false));
+    assert((ui_auto_downloads_packs(false, true, UI_TR_APPLE, 1, false) == false));
+    assert((ui_auto_downloads_packs(false, false, UI_TR_CLAUDE, 1, false) == false));
+    assert((ui_auto_downloads_packs(false, false, UI_TR_APPLE, 0, false) == false));
+    assert((ui_auto_downloads_packs(false, false, UI_TR_APPLE, 1, true) == false));
+    assert((ui_listener_banner_guarded(UI_RUN_RUNNING, UI_CK_BAD, 3000, false, false, true) == UI_LB_NONE));
+    assert((ui_listener_banner_guarded(UI_RUN_RUNNING, UI_CK_BAD, 3000, false, false, false) == UI_LB_SHOW));
+    assert((ui_listener_banner_guarded(UI_RUN_RUNNING, UI_CK_BAD, 3000, true, false, true) == UI_LB_SHOW));
+    assert((ui_listener_banner_guarded(UI_RUN_RUNNING, UI_CK_OK, 3000, true, false, true) == UI_LB_CLEAR));
+    assert((ui_listener_banner_guarded(UI_RUN_IDLE, UI_CK_BAD, 3000, true, false, true) == UI_LB_CLEAR));
+}
+
 
 /* -------------------------------------------------------
    Test runner (compile with -DT27_TEST_MAIN to execute)
@@ -1595,7 +1721,8 @@ int main(void) {
     test_ui_checklist();
     test_ui_moved_out_of_swift();
     test_ui_blackhole_reload_rules();
-    printf("All %d tests passed.\n", 8);
+    test_ui_models_auto_and_banner_guard();
+    printf("All %d tests passed.\n", 9);
     return 0;
 }
 #endif /* T27_TEST_MAIN */

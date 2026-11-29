@@ -375,6 +375,49 @@ private typealias L = AppRulesLegacy
                 log.check(F.blackHoleAction(state: state, busy: busy), L.blackHoleAction(state: state, busy: busy), "bhAct \(state) \(busy)")
             }
         }
+        for issue in Int32(-1)...7 {
+            log.check(F.modelsIssueLight(issue: issue), L.modelsIssueLight(issue: issue), "modLight \(issue)")
+            log.check(F.modelsIssueStep(issue: issue), L.modelsIssueStep(issue: issue), "modStep \(issue)")
+        }
+        for testMode in bools {
+            for perm in Int32(-1)...5 {
+                log.check(F.autoPreparesSpeech(testMode: testMode, speechPerm: perm),
+                          L.autoPreparesSpeech(testMode: testMode, speechPerm: perm), "autoPrep \(testMode) \(perm)")
+            }
+            for wiz in bools {
+                for choice in Int32(-1)...2 {
+                    for missing in Int32(-1)...3 {
+                        for prompted in bools {
+                            log.check(F.autoDownloadsPacks(testMode: testMode, wizardShown: wiz, translatorChoice: choice,
+                                                             missingPacks: missing, alreadyPrompted: prompted),
+                                      L.autoDownloadsPacks(testMode: testMode, wizardShown: wiz, translatorChoice: choice,
+                                                             missingPacks: missing, alreadyPrompted: prompted),
+                                      "autoPacks \(testMode) \(wiz) \(choice) \(missing) \(prompted)")
+                        }
+                    }
+                }
+            }
+        }
+        var modRng = DiffRandom(seed: 0x0120)
+        for _ in 0..<20_000 {
+            let run = modRng.int32(-1...5)
+            let busy = modRng.bool()
+            let speechDenied = modRng.bool()
+            let missing = modRng.int32(-1...3)
+            let modelFailed = modRng.bool()
+            let ever = modRng.bool()
+            let started = modRng.int32(-1...3)
+            let failed = modRng.int32(-1...3)
+            let translators = modRng.int32(-1...3)
+            let ready = modRng.bool()
+            log.check(F.modelsIssue(runState: run, busy: busy, speechDenied: speechDenied, missingPacks: missing,
+                                    modelFailed: modelFailed, everStarted: ever, lanesStarted: started,
+                                    lanesFailed: failed, translatorsFailed: translators, modelsReady: ready),
+                      L.modelsIssue(runState: run, busy: busy, speechDenied: speechDenied, missingPacks: missing,
+                                    modelFailed: modelFailed, everStarted: ever, lanesStarted: started,
+                                    lanesFailed: failed, translatorsFailed: translators, modelsReady: ready),
+                      "modIssue \(run) \(busy) \(speechDenied) \(missing) \(modelFailed) \(ever) \(started) \(failed) \(translators) \(ready)")
+        }
         for n in Array(Int32(-5)...Int32(1100)) + [Int32.min, Int32.max, Int32.max - 1] {
             log.check(F.nextAttempt(n), L.nextAttempt(n), "\(n)")
             log.check(F.attemptAllowed(n), L.attemptAllowed(n), "\(n)")

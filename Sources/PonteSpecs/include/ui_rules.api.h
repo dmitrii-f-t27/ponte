@@ -166,6 +166,12 @@ static const uint32_t UI_ROW_LENGTHS[5] = { 6, 4, 3, 4, 1 };
 #define UI_LINE_PENDING 2
 #define UI_WORD_MAX 64
 #define UI_KEY_MAX 4096
+#define UI_MOD_OK 0
+#define UI_MOD_BUSY 1
+#define UI_MOD_NO_SPEECH_PERM 2
+#define UI_MOD_NO_PACKS 3
+#define UI_MOD_FAILED 4
+#define UI_MOD_UNKNOWN 5
 #define UI_QUIT_WAIT_MAX_MS 60000
 #define UI_CKI_LISTENER 0
 #define UI_CKI_CALL_MIC 1
@@ -231,6 +237,11 @@ bool ui_wizard_completed_after_close(bool was_completed, bool finished);
 int32_t ui_translation_font_size(int32_t stored);
 int32_t ui_overlay_line_count(int32_t available, int32_t panel_height, int32_t font_size);
 int32_t ui_models_light_all(int32_t run_state, bool ever_started, int32_t lanes_started, int32_t lanes_failed, int32_t translators_failed);
+int32_t ui_models_issue(int32_t run_state, bool busy, bool speech_denied, int32_t missing_packs, bool model_failed, bool ever_started, int32_t lanes_started, int32_t lanes_failed, int32_t translators_failed, bool models_ready);
+int32_t ui_models_issue_light(int32_t issue);
+int32_t ui_models_issue_step(int32_t issue);
+bool ui_auto_prepares_speech(bool test_mode, int32_t speech_perm);
+bool ui_auto_downloads_packs(bool test_mode, bool wizard_shown, int32_t translator_choice, int32_t missing_packs, bool already_prompted);
 bool ui_shows_level(int32_t light);
 bool ui_mic_shows_level(int32_t light, int64_t ms_since_buffer);
 int32_t ui_silence_banner(int32_t source_light, bool already_warned, bool error_shown, bool silence_shown);
@@ -271,6 +282,7 @@ bool ui_checklist_can_start(int32_t run_state);
 bool ui_poll_reads_listeners(int64_t tick, bool sheet_open, int32_t run_state);
 bool ui_listener_streak(int32_t mark);
 int32_t ui_listener_banner(int32_t run_state, int32_t mark, int64_t ms_bad, bool shown, bool dismissed);
+int32_t ui_listener_banner_guarded(int32_t run_state, int32_t mark, int64_t ms_bad, bool shown, bool dismissed, bool other_error_shown);
 int32_t ui_mic_migration(bool migrated, bool has_setting);
 bool ui_listener_dismissed(bool dismissed, bool gone, bool closed, bool streak);
 bool ui_hear_pick_clears_headphones(bool has_saved);

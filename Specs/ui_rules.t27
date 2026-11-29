@@ -480,6 +480,52 @@ pub fn ui_models_light_all(run_state: i32, ever_started: bool, lanes_started: i3
     return ui_models_light(run_state, ever_started, lanes_started, lanes_failed + translators_failed);
 }
 
+; Model chip issue codes and auto-install rules (since 0.1.20).
+pub const UI_MOD_OK : i32 = 0;
+pub const UI_MOD_BUSY : i32 = 1;
+pub const UI_MOD_NO_SPEECH_PERM : i32 = 2;
+pub const UI_MOD_NO_PACKS : i32 = 3;
+pub const UI_MOD_FAILED : i32 = 4;
+pub const UI_MOD_UNKNOWN : i32 = 5;
+
+pub fn ui_models_issue(run_state: i32, busy: bool, speech_denied: bool, missing_packs: i32, model_failed: bool, ever_started: bool, lanes_started: i32, lanes_failed: i32, translators_failed: i32, models_ready: bool) -> i32 {
+    if (run_state == UI_RUN_STARTING or busy) { return UI_MOD_BUSY; }
+    if (speech_denied) { return UI_MOD_NO_SPEECH_PERM; }
+    if (missing_packs > 0) { return UI_MOD_NO_PACKS; }
+    if (model_failed) { return UI_MOD_FAILED; }
+    if (run_state == UI_RUN_RUNNING) {
+        if (lanes_failed + translators_failed > 0) { return UI_MOD_FAILED; }
+        if (lanes_started > 0) { return UI_MOD_OK; }
+        return UI_MOD_UNKNOWN;
+    }
+    if (models_ready) { return UI_MOD_OK; }
+    var base: i32 = ui_models_light_all(run_state, ever_started, lanes_started, lanes_failed, translators_failed);
+    if (base == UI_LIGHT_BAD) { return UI_MOD_FAILED; }
+    if (base == UI_LIGHT_OK) { return UI_MOD_OK; }
+    return UI_MOD_UNKNOWN;
+}
+
+pub fn ui_models_issue_light(issue: i32) -> i32 {
+    if (issue == UI_MOD_OK) { return UI_LIGHT_OK; }
+    if (issue == UI_MOD_BUSY) { return UI_LIGHT_BUSY; }
+    if (issue == UI_MOD_NO_SPEECH_PERM or issue == UI_MOD_NO_PACKS or issue == UI_MOD_FAILED) { return UI_LIGHT_BAD; }
+    return UI_LIGHT_UNKNOWN;
+}
+
+pub fn ui_models_issue_step(issue: i32) -> i32 {
+    if (issue == UI_MOD_NO_SPEECH_PERM) { return UI_WZ_PERMISSIONS; }
+    if (issue == UI_MOD_NO_PACKS) { return UI_WZ_PACKS; }
+    return UI_WZ_MODELS;
+}
+
+pub fn ui_auto_prepares_speech(test_mode: bool, speech_perm: i32) -> bool {
+    return test_mode == false and speech_perm == UI_PERM_GRANTED;
+}
+
+pub fn ui_auto_downloads_packs(test_mode: bool, wizard_shown: bool, translator_choice: i32, missing_packs: i32, already_prompted: bool) -> bool {
+    return test_mode == false and wizard_shown == false and translator_choice == UI_TR_APPLE and missing_packs > 0 and already_prompted == false;
+}
+
 ; A level meter shows only next to a green light.
 pub fn ui_shows_level(light: i32) -> bool {
     return light == UI_LIGHT_OK;
@@ -830,6 +876,13 @@ pub fn ui_listener_banner(run_state: i32, mark: i32, ms_bad: i64, shown: bool, d
     if (dismissed) { return UI_LB_NONE; }
     if (ms_bad < UI_LISTENER_GRACE_MS) { return UI_LB_NONE; }
     return UI_LB_SHOW;
+}
+
+; Guarded listenerBanner: does not overwrite another active error banner (e.g. BAN_NO_PACKS).
+pub fn ui_listener_banner_guarded(run_state: i32, mark: i32, ms_bad: i64, shown: bool, dismissed: bool, other_error_shown: bool) -> i32 {
+    var step: i32 = ui_listener_banner(run_state, mark, ms_bad, shown, dismissed);
+    if (step == UI_LB_SHOW and shown == false and other_error_shown) { return UI_LB_NONE; }
+    return step;
 }
 
 ; micMigration: before 2026-10-13 the microphone setting had no "automatic" (the stored built-in microphone was
@@ -1412,4 +1465,53 @@ test ui_blackhole_reload_rules {
     assert ui_blackhole_banner_clears(false, true) == false;
     assert ui_blackhole_banner_clears(true, false) == false;
     assert ui_blackhole_banner_clears(true, true) == true;
+}
+
+test ui_models_auto_and_banner_guard {
+    // Busy and failure precedence
+    assert ui_models_issue(UI_RUN_STARTING, false, true, 2, true, false, 0, 0, 0, false) == UI_MOD_BUSY;
+    assert ui_models_issue(UI_RUN_IDLE, true, true, 2, true, false, 0, 0, 0, false) == UI_MOD_BUSY;
+    assert ui_models_issue(UI_RUN_IDLE, false, true, 2, true, false, 0, 0, 0, false) == UI_MOD_NO_SPEECH_PERM;
+    assert ui_models_issue(UI_RUN_IDLE, false, false, 1, true, false, 0, 0, 0, false) == UI_MOD_NO_PACKS;
+    assert ui_models_issue(UI_RUN_IDLE, false, false, 0, true, false, 0, 0, 0, false) == UI_MOD_FAILED;
+    // Running branch
+    assert ui_models_issue(UI_RUN_RUNNING, false, false, 0, false, true, 2, 0, 1, true) == UI_MOD_FAILED;
+    assert ui_models_issue(UI_RUN_RUNNING, false, false, 0, false, true, 2, 1, 0, true) == UI_MOD_FAILED;
+    assert ui_models_issue(UI_RUN_RUNNING, false, false, 0, false, true, 1, 0, 0, false) == UI_MOD_OK;
+    assert ui_models_issue(UI_RUN_RUNNING, false, false, 0, false, true, 0, 0, 0, false) == UI_MOD_UNKNOWN;
+    // Idle with models ready vs fallback to ui_models_light_all
+    assert ui_models_issue(UI_RUN_IDLE, false, false, 0, false, false, 0, 0, 0, true) == UI_MOD_OK;
+    assert ui_models_issue(UI_RUN_IDLE, false, false, 0, false, true, 1, 1, 0, false) == UI_MOD_FAILED;
+    assert ui_models_issue(UI_RUN_IDLE, false, false, 0, false, true, 2, 0, 0, false) == UI_MOD_OK;
+    assert ui_models_issue(UI_RUN_IDLE, false, false, 0, false, false, 0, 0, 0, false) == UI_MOD_UNKNOWN;
+
+    // Issue lights & wizard target steps
+    assert ui_models_issue_light(UI_MOD_OK) == UI_LIGHT_OK;
+    assert ui_models_issue_light(UI_MOD_BUSY) == UI_LIGHT_BUSY;
+    assert ui_models_issue_light(UI_MOD_NO_SPEECH_PERM) == UI_LIGHT_BAD;
+    assert ui_models_issue_light(UI_MOD_NO_PACKS) == UI_LIGHT_BAD;
+    assert ui_models_issue_light(UI_MOD_FAILED) == UI_LIGHT_BAD;
+    assert ui_models_issue_light(UI_MOD_UNKNOWN) == UI_LIGHT_UNKNOWN;
+    assert ui_models_issue_step(UI_MOD_NO_SPEECH_PERM) == UI_WZ_PERMISSIONS;
+    assert ui_models_issue_step(UI_MOD_NO_PACKS) == UI_WZ_PACKS;
+    assert ui_models_issue_step(UI_MOD_FAILED) == UI_WZ_MODELS;
+    assert ui_models_issue_step(UI_MOD_OK) == UI_WZ_MODELS;
+
+    // Auto-install gates
+    assert ui_auto_prepares_speech(false, UI_PERM_GRANTED) == true;
+    assert ui_auto_prepares_speech(true, UI_PERM_GRANTED) == false;
+    assert ui_auto_prepares_speech(false, UI_PERM_NOT_ASKED) == false;
+    assert ui_auto_downloads_packs(false, false, UI_TR_APPLE, 1, false) == true;
+    assert ui_auto_downloads_packs(true, false, UI_TR_APPLE, 1, false) == false;
+    assert ui_auto_downloads_packs(false, true, UI_TR_APPLE, 1, false) == false;
+    assert ui_auto_downloads_packs(false, false, UI_TR_CLAUDE, 1, false) == false;
+    assert ui_auto_downloads_packs(false, false, UI_TR_APPLE, 0, false) == false;
+    assert ui_auto_downloads_packs(false, false, UI_TR_APPLE, 1, true) == false;
+
+    // Listener banner guard
+    assert ui_listener_banner_guarded(UI_RUN_RUNNING, UI_CK_BAD, 3000, false, false, true) == UI_LB_NONE;
+    assert ui_listener_banner_guarded(UI_RUN_RUNNING, UI_CK_BAD, 3000, false, false, false) == UI_LB_SHOW;
+    assert ui_listener_banner_guarded(UI_RUN_RUNNING, UI_CK_BAD, 3000, true, false, true) == UI_LB_SHOW;
+    assert ui_listener_banner_guarded(UI_RUN_RUNNING, UI_CK_OK, 3000, true, false, true) == UI_LB_CLEAR;
+    assert ui_listener_banner_guarded(UI_RUN_IDLE, UI_CK_BAD, 3000, true, false, true) == UI_LB_CLEAR;
 }

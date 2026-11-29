@@ -660,6 +660,30 @@ enum AppRules {
         ui_models_light_all(runState, everStarted, lanesStarted, lanesFailed, translatorsFailed)
     }
 
+    static let MOD_OK: Int32 = UI_MOD_OK
+    static let MOD_BUSY: Int32 = UI_MOD_BUSY
+    static let MOD_NO_SPEECH_PERM: Int32 = UI_MOD_NO_SPEECH_PERM
+    static let MOD_NO_PACKS: Int32 = UI_MOD_NO_PACKS
+    static let MOD_FAILED: Int32 = UI_MOD_FAILED
+    static let MOD_UNKNOWN: Int32 = UI_MOD_UNKNOWN
+
+    static func modelsIssue(runState: Int32, busy: Bool, speechDenied: Bool, missingPacks: Int32,
+                            modelFailed: Bool, everStarted: Bool, lanesStarted: Int32,
+                            lanesFailed: Int32, translatorsFailed: Int32, modelsReady: Bool) -> Int32 {
+        ui_models_issue(runState, busy, speechDenied, missingPacks, modelFailed,
+                        everStarted, lanesStarted, lanesFailed, translatorsFailed, modelsReady)
+    }
+
+    static func modelsIssueLight(issue: Int32) -> Int32 { ui_models_issue_light(issue) }
+    static func modelsIssueStep(issue: Int32) -> Int32 { ui_models_issue_step(issue) }
+    static func autoPreparesSpeech(testMode: Bool, speechPerm: Int32) -> Bool {
+        ui_auto_prepares_speech(testMode, speechPerm)
+    }
+    static func autoDownloadsPacks(testMode: Bool, wizardShown: Bool, translatorChoice: Int32,
+                                   missingPacks: Int32, alreadyPrompted: Bool) -> Bool {
+        ui_auto_downloads_packs(testMode, wizardShown, translatorChoice, missingPacks, alreadyPrompted)
+    }
+
     static func showsLevel(light: Int32) -> Bool { ui_shows_level(light) }
     /// The microphone meter: a green light and a fresh buffer.
     static func micShowsLevel(light: Int32, msSinceBuffer: Int64) -> Bool { ui_mic_shows_level(light, msSinceBuffer) }
@@ -856,6 +880,12 @@ enum AppRules {
     /// The call's red banner when nobody (or the wrong microphone) feeds the call: LB_*.
     static func listenerBanner(runState: Int32, mark: Int32, msBad: Int64, shown: Bool, dismissed: Bool) -> Int32 {
         ui_listener_banner(runState, mark, msBad, shown, dismissed)
+    }
+
+    /// Guarded listenerBanner: does not overwrite another active error banner (e.g. BAN_NO_PACKS).
+    static func listenerBannerGuarded(runState: Int32, mark: Int32, msBad: Int64, shown: Bool, dismissed: Bool,
+                                      otherErrorShown: Bool) -> Int32 {
+        ui_listener_banner_guarded(runState, mark, msBad, shown, dismissed, otherErrorShown)
     }
 
     static func micMigration(migrated: Bool, hasSetting: Bool) -> Int32 { ui_mic_migration(migrated, hasSetting) }

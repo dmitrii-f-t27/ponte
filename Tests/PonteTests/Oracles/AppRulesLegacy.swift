@@ -897,6 +897,59 @@ extension AppRulesLegacy {
                                translatorsFailed: Int32) -> Int32 {
         modelsLight(runState: runState, everStarted: everStarted, lanesStarted: lanesStarted, lanesFailed: lanesFailed + translatorsFailed)
     }
+
+    static let MOD_OK: Int32 = 0
+    static let MOD_BUSY: Int32 = 1
+    static let MOD_NO_SPEECH_PERM: Int32 = 2
+    static let MOD_NO_PACKS: Int32 = 3
+    static let MOD_FAILED: Int32 = 4
+    static let MOD_UNKNOWN: Int32 = 5
+
+    static func modelsIssue(runState: Int32, busy: Bool, speechDenied: Bool, missingPacks: Int32,
+                            modelFailed: Bool, everStarted: Bool, lanesStarted: Int32,
+                            lanesFailed: Int32, translatorsFailed: Int32, modelsReady: Bool) -> Int32 {
+        if runState == RUN_STARTING || busy { return MOD_BUSY }
+        if speechDenied { return MOD_NO_SPEECH_PERM }
+        if missingPacks > 0 { return MOD_NO_PACKS }
+        if modelFailed { return MOD_FAILED }
+        if runState == RUN_RUNNING {
+            if lanesFailed + translatorsFailed > 0 { return MOD_FAILED }
+            if lanesStarted > 0 { return MOD_OK }
+            return MOD_UNKNOWN
+        }
+        if modelsReady { return MOD_OK }
+        let base = modelsLightAll(runState: runState, everStarted: everStarted, lanesStarted: lanesStarted,
+                                  lanesFailed: lanesFailed, translatorsFailed: translatorsFailed)
+        if base == LIGHT_BAD { return MOD_FAILED }
+        if base == LIGHT_OK { return MOD_OK }
+        return MOD_UNKNOWN
+    }
+
+    static func modelsIssueLight(issue: Int32) -> Int32 {
+        switch issue {
+        case MOD_OK: return LIGHT_OK
+        case MOD_BUSY: return LIGHT_BUSY
+        case MOD_NO_SPEECH_PERM, MOD_NO_PACKS, MOD_FAILED: return LIGHT_BAD
+        default: return LIGHT_UNKNOWN
+        }
+    }
+
+    static func modelsIssueStep(issue: Int32) -> Int32 {
+        switch issue {
+        case MOD_NO_SPEECH_PERM: return WZ_PERMISSIONS
+        case MOD_NO_PACKS: return WZ_PACKS
+        default: return WZ_MODELS
+        }
+    }
+
+    static func autoPreparesSpeech(testMode: Bool, speechPerm: Int32) -> Bool {
+        !testMode && speechPerm == 1
+    }
+
+    static func autoDownloadsPacks(testMode: Bool, wizardShown: Bool, translatorChoice: Int32,
+                                   missingPacks: Int32, alreadyPrompted: Bool) -> Bool {
+        !testMode && !wizardShown && translatorChoice == TR_APPLE && missingPacks > 0 && !alreadyPrompted
+    }
     /// pollAudioStats `sourceCode == LIGHT_OK ? level : 0`; StatusChip `check == .ok`.
     static func showsLevel(light: Int32) -> Bool { light == LIGHT_OK }
     /// pollAudioStats, microphone (2026-10-13): the level only next to a green light and while the
@@ -1109,6 +1162,13 @@ extension AppRulesLegacy {
         guard runState == RUN_RUNNING, listenerStreak(mark: mark) else { return shown ? LB_CLEAR : LB_NONE }
         if dismissed || msBad < LISTENER_GRACE_MS { return LB_NONE }
         return LB_SHOW
+    }
+
+    static func listenerBannerGuarded(runState: Int32, mark: Int32, msBad: Int64, shown: Bool, dismissed: Bool,
+                                      otherErrorShown: Bool) -> Int32 {
+        let step = listenerBanner(runState: runState, mark: mark, msBad: msBad, shown: shown, dismissed: dismissed)
+        if step == LB_SHOW && !shown && otherErrorShown { return LB_NONE }
+        return step
     }
 
     static func micMigration(migrated: Bool, hasSetting: Bool) -> Int32 {
