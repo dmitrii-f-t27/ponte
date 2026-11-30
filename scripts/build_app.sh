@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="0.2.1"
-BUILD_NUM="25"
+VERSION="0.3.0"
+BUILD_NUM="26"
 APP="$ROOT/dist/Ponte.app"
 ICONSET="$ROOT/.cache/NeuAppIcon.iconset"
 ICNS="$ROOT/.cache/NeuAppIcon.icns"
@@ -85,6 +85,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/app"
   "$ROOT/macos/BRCallerApp.swift" \
   -o "$APP/Contents/MacOS/Ponte"
 
+if [[ -f "$ROOT/macos/bin/AudioProbe" ]]; then
+  cp -X "$ROOT/macos/bin/AudioProbe" "$APP/Contents/MacOS/AudioProbe"
+  chmod +x "$APP/Contents/MacOS/AudioProbe"
+fi
+
 cp "$ICNS" "$APP/Contents/Resources/AppIcon.icns"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
@@ -121,8 +126,10 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <string>13.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Ponte слышит собеседников из программы звонка (Google Meet, Zoom, браузер, Telegram, WhatsApp), чтобы перевести разговор на ваш родной язык.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Ponte от Ternara Studio использует микрофон для записи образца вашего голоса (10–15 сек), перевода видеозвонков и голосовой диктовки заданий агенту.</string>
+  <string>Ponte от Ternara Studio использует микрофон для перевода вашей речи в звонок (через BlackHole 2ch), записи образца вашего голоса и голосовой диктовки.</string>
 </dict>
 </plist>
 EOF
@@ -157,6 +164,9 @@ xattr -cr "$APP" 2>/dev/null || true
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 echo "4/4 Ad-hoc signing and verifying $APP..."
+if [[ -f "$APP/Contents/MacOS/AudioProbe" ]]; then
+  /usr/bin/codesign --force --options runtime --entitlements "$ROOT/macos/BRCaller.entitlements" --sign - "$APP/Contents/MacOS/AudioProbe"
+fi
 /usr/bin/codesign --force --options runtime --entitlements "$ROOT/macos/BRCaller.entitlements" --sign - "$APP"
 /usr/bin/codesign --verify --deep --strict "$APP"
 

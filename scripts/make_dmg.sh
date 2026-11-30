@@ -21,6 +21,9 @@ cleanup() {
 trap cleanup EXIT
 
 ditto --norsrc --noextattr --noacl "$APP" "$STAGE/Ponte.app"
+if [ -f "$STAGE/Ponte.app/Contents/MacOS/AudioProbe" ]; then
+    codesign --force --options runtime --entitlements "$ROOT/macos/BRCaller.entitlements" --sign - "$STAGE/Ponte.app/Contents/MacOS/AudioProbe"
+fi
 codesign --force --options runtime --entitlements "$ROOT/macos/BRCaller.entitlements" --sign - "$STAGE/Ponte.app"
 codesign --verify --deep --strict "$STAGE/Ponte.app"
 
@@ -32,7 +35,7 @@ xattr -c "$ZIP" >/dev/null 2>&1 || true
 ln -s /Applications "$STAGE/Applications"
 
 cat > "$STAGE/КАК УСТАНОВИТЬ.txt" <<'EOF'
-Ponte v0.2.1 — Голосовой AI-мультитул для видеозвонков и авто-звонков
+Ponte v0.3.0 — Голосовой AI-мультитул для видеозвонков и авто-звонков
 Разработчик: Ternara Studio (© 2026 Ternara Studio. All rights reserved.)
 Идентификатор пакета: app.ponte.translator
 

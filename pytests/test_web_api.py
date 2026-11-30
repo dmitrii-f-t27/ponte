@@ -56,7 +56,7 @@ def test_web_api_config_tts_multilingual_and_spa() -> None:
     health_resp = client.get("/health")
     assert health_resp.status_code == 200
     assert health_resp.json()["app_name"] == "Ponte"
-    assert health_resp.json()["version"] == "0.2.1"
+    assert health_resp.json()["version"] == "0.3.0"
     assert health_resp.json()["vendor"] == "Ternara Studio"
 
 

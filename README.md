@@ -1,9 +1,10 @@
-# Ponte 0.2.1
+# Ponte 0.3.0
 
 **Multilingual AI Voice & Call Multitool for macOS (Apple Silicon) — Built by Ternara Studio (`© 2026 Ternara Studio`).**
 
-### What's New in Ponte 0.2.1 (Build 25)
-- **Instant Cold-Boot on Clean Macs (~3s):** Moved `Kokoro-82M` (~354 MB) model download & warmup into a non-blocking background `asyncio` task after `uvicorn` startup, deferred heavy `Pipecat`/`Torch`/`Whisper` imports until first call, switched standalone supervisor to direct `.venv/bin/python -m br_caller` execution with automatic free-port selection (`8765–8785`), live bootstrap progress, spinner, and one-click retry/log inspection.
+### What's New in Ponte 0.3.0 (Build 26)
+- **Clear 2-Step Language Setup at Top:** Step 1 *«Выберите родной язык»* (interface, reply coach & headphone translation) → Step 2 *«Выберите язык, на котором вы будете отвечать собеседнику»* (outgoing call speech into Google Meet via `BlackHole 2ch`).
+- **Original Ponte Dual-Channel Google Meet Routing (`PonteAudio` + `AudioProbe`):** Live Core Audio Process Tap (`CATapDescription` / `AppAudioTapSource`) captures Google Meet / Zoom / browser audio directly into Whisper + LLM + native headphone voice-over (`Milena`/`Yuri` for Russian, `Kokoro-82M` / `Chatterbox V3` for EN/PT-BR/ES), while outgoing speech routes strictly into `BlackHole 2ch` (`48 kHz`) with real-time Meet listener verification (`AudioInputReaders`).
 - **Unified Neumorphic Studio (`EN | PT-BR | ES | RU`, Light & Dark Theme):** Tactile Soft-UI desktop window (`WKWebView` + `AppKit`) with automatic background supervisor for local `Ollama` + `Kokoro-82M` / `Chatterbox Multilingual V3 MLX` voice servers, interactive 4-step onboarding guide, and contextual `?` tooltips.
 - **Live Video Call Co-Pilot (`BlackHole 2ch`):** Real-time partner greeting, natural human speech translation into Meet / Zoom / Telegram / WhatsApp, rolling conversation essence summary, and 3 one-click contextual reply suggestions.
 - **Zero-Shot Personal Voice Cloning (10–15s):** Record 10–15 seconds of your own voice on-device to speak in **your own voice** across Portuguese (`PT-BR`), English (`EN`), Spanish (`ES`), and Russian (`RU`).

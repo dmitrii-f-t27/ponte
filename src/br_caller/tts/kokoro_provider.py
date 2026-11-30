@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import tempfile
 import threading
 import time
 from collections.abc import AsyncIterator
@@ -9,6 +11,7 @@ from pathlib import Path
 
 import httpx
 import numpy as np
+import soundfile as sf
 from loguru import logger
 
 from br_caller.tts.base import SynthesisResult, TTSProvider, normalize_audio_float32
@@ -92,7 +95,70 @@ class KokoroTTSProvider(TTSProvider):
             self._kokoro = kokoro
             return self._kokoro
 
+    def _synthesize_macos_russian(self, cleaned: str) -> SynthesisResult | None:
+        """Use native macOS Russian voice (Yuri / Milena, as in original Ponte) when Kokoro lang='ru'."""
+        say_bin = Path("/usr/bin/say")
+        if not say_bin.is_file():
+            return None
+        try:
+            voices_out = subprocess.run(
+                [str(say_bin), "-v", "?"],
+                capture_output=True,
+                text=True,
+                timeout=3,
+            ).stdout
+            ru_voice = "Yuri" if "Yuri" in voices_out else ("Milena" if "Milena" in voices_out else None)
+            if not ru_voice:
+                return None
+
+            t0 = time.perf_counter()
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+                wav_path = Path(tmp.name)
+            try:
+                rate_wpm = str(max(130, min(260, int(185 * self.speed))))
+                subprocess.run(
+                    [
+                        str(say_bin),
+                        "-v",
+                        ru_voice,
+                        "-r",
+                        rate_wpm,
+                        "--file-format=WAVE",
+                        "--data-format=LEI16@24000",
+                        "-o",
+                        str(wav_path),
+                        cleaned,
+                    ],
+                    check=True,
+                    capture_output=True,
+                    timeout=20,
+                )
+                samples, sr = sf.read(str(wav_path), dtype="float32")
+                if samples.ndim > 1:
+                    samples = samples.mean(axis=1)
+                elapsed = time.perf_counter() - t0
+                audio = normalize_audio_float32(samples)
+                duration = float(audio.size) / float(sr) if sr > 0 else 0.0
+                rtf = elapsed / duration if duration > 0 else 0.0
+                self.sample_rate = int(sr)
+                return SynthesisResult(
+                    audio=audio,
+                    sample_rate=int(sr),
+                    duration_s=duration,
+                    elapsed_s=elapsed,
+                    rtf=rtf,
+                    provider=self.name,
+                    voice=f"macos:{ru_voice} (ru_RU)",
+                )
+            finally:
+                wav_path.unlink(missing_ok=True)
+        except Exception as exc:
+            logger.warning(f"macOS native Russian voice fallback failed: {exc}")
+            return None
+
     def warmup(self) -> None:
+        if self.lang == "ru":
+            return
         self._ensure_loaded()
 
     def available_portuguese_voices(self) -> list[str]:
@@ -111,6 +177,11 @@ class KokoroTTSProvider(TTSProvider):
                 provider=self.name,
                 voice=self.voice,
             )
+
+        if self.lang == "ru":
+            mac_ru = self._synthesize_macos_russian(cleaned)
+            if mac_ru is not None:
+                return mac_ru
 
         kokoro = self._ensure_loaded()
         t0 = time.perf_counter()
@@ -145,6 +216,11 @@ class KokoroTTSProvider(TTSProvider):
         cleaned = text.strip()
         if not cleaned:
             return
+        if self.lang == "ru":
+            mac_ru = await asyncio.to_thread(self._synthesize_macos_russian, cleaned) if "asyncio" in globals() else self._synthesize_macos_russian(cleaned)
+            if mac_ru is not None and mac_ru.audio.size > 0:
+                yield mac_ru.audio, mac_ru.sample_rate
+                return
         kokoro = self._ensure_loaded()
         stream = kokoro.create_stream(
             cleaned,

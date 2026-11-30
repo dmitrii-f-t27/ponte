@@ -100,6 +100,7 @@ class LocalWhisperTranscriber:
             arr = resample_poly(arr, 16000 // g, int(sample_rate) // g).astype(np.float32)
 
         lang = "pt" if self.settings.stt_language.lower().startswith("pt") else self.settings.stt_language
+        prompt = PT_BR_TELEPHONY_STT_PROMPT if lang == "pt" else None
 
         if self.settings.stt_provider == "mlx-whisper":
             import mlx_whisper
@@ -111,7 +112,7 @@ class LocalWhisperTranscriber:
                 arr,
                 path_or_hf_repo=model_id,
                 language=lang,
-                initial_prompt=PT_BR_TELEPHONY_STT_PROMPT,
+                initial_prompt=prompt,
             )
             return str(res.get("text", "")).strip()
 
@@ -119,7 +120,7 @@ class LocalWhisperTranscriber:
         segments, _ = model.transcribe(
             arr,
             language=lang,
-            initial_prompt=PT_BR_TELEPHONY_STT_PROMPT,
+            initial_prompt=prompt,
             vad_filter=True,
         )
         return " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()

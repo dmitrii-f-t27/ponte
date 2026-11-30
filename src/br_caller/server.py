@@ -44,10 +44,13 @@ from br_caller.llm.chat_client import ToolCall, UnifiedChatClient
 from br_caller.ponte_hub import (
     GREETINGS_BY_LANG,
     PonteCopilotSession,
+    PonteLiveCallMonitor,
     humanize_and_translate_outgoing,
     inspect_ponte_and_audio_devices,
+    is_likely_whisper_hallucination,
     launch_ponte_app,
-    play_audio_to_blackhole,
+    play_wav_to_call_channel,
+    play_wav_to_personal_output,
     search_places_with_phones,
     translate_incoming_and_suggest_replies,
 )
@@ -133,6 +136,21 @@ class PonteListenRequest(BaseModel):
     partner_text: str = Field(..., min_length=1, max_length=2000)
     partner_lang: str = Field(default="PT-BR")
     my_lang: str = Field(default="RU")
+    speak_incoming: bool = Field(default=False)
+    listen_device: str | None = None
+    provider: str = Field(default="kokoro")
+
+
+class PonteLiveStartRequest(BaseModel):
+    session_id: str | None = None
+    source_bundle_id: str = Field(default="system")
+    source_label: str = Field(default="Весь звук Мака (Google Meet / Zoom)")
+    my_lang: str = Field(default="RU")
+    partner_lang: str = Field(default="PT-BR")
+    provider: str = Field(default="kokoro")
+    listen_device: str | None = None
+    speak_incoming: bool = Field(default=True)
+    mute_original: bool = Field(default=False)
 
 
 @dataclass
@@ -170,6 +188,7 @@ def create_app(
     warmup_state: dict[str, Any] = {"warming": False, "error": None}
     sim_sessions: dict[str, _ActiveSimSession] = {}
     ponte_sessions: dict[str, PonteCopilotSession] = {}
+    live_monitor = PonteLiveCallMonitor()
 
     def _invalidate_cloned_tts_cache() -> None:
         for k in list(tts_cache.keys()):
@@ -210,12 +229,13 @@ def create_app(
         try:
             yield
         finally:
+            await live_monitor.stop()
             if bg_task is not None and not bg_task.done():
                 bg_task.cancel()
 
     app = FastAPI(
         title="Ponte",
-        version="0.2.1",
+        version="0.3.0",
         description="Ponte — Multilingual (EN / PT-BR / ES / RU) AI Voice & Call Multitool by Ternara Studio.",
         lifespan=lifespan,
     )
@@ -260,7 +280,7 @@ def create_app(
         return {
             "status": "ok",
             "app_name": "Ponte",
-            "version": "0.2.1",
+            "version": "0.3.0",
             "vendor": "Ternara Studio",
             "bundle_id": "app.ponte.translator",
             "tts_provider": cfg.tts_provider,
@@ -516,8 +536,10 @@ def create_app(
         return sess
 
     @app.get("/api/ponte/status")
-    async def api_ponte_status() -> dict[str, Any]:
-        return await asyncio.to_thread(inspect_ponte_and_audio_devices)
+    async def api_ponte_status(bundle_id: str | None = Query(default=None)) -> dict[str, Any]:
+        info = await asyncio.to_thread(inspect_ponte_and_audio_devices, bundle_id)
+        info["live"] = live_monitor.get_state()
+        return info
 
     @app.post("/api/ponte/launch")
     async def api_ponte_launch() -> dict[str, Any]:
@@ -538,20 +560,22 @@ def create_app(
         studio_dir = cfg.resolved_samples_dir / "studio"
         studio_dir.mkdir(parents=True, exist_ok=True)
         fname = f"ponte_greet_{sess.partner_lang.lower().replace('-', '_')}_{uuid.uuid4().hex[:6]}.wav"
-        save_wav(studio_dir / fname, synth.audio, synth.sample_rate)
+        wav_path = studio_dir / fname
+        save_wav(wav_path, synth.audio, synth.sample_rate)
 
         sent_bh = False
         if req.send_to_blackhole:
-            sent_bh = await asyncio.to_thread(
-                play_audio_to_blackhole, synth.audio, synth.sample_rate
-            )
+            live_monitor.mark_outgoing_speech(synth.duration_s)
+            sent_bh = await asyncio.to_thread(play_wav_to_call_channel, wav_path)
 
         sess.turns.append(
             {
                 "role": "me",
-                "original": "Приветствие при подключении к видеозвонку",
+                "original": "Приветствие в звонок",
                 "text": greeting,
                 "lang": sess.partner_lang,
+                "audio_url": f"/api/audio/studio/{fname}",
+                "channel": "BlackHole 2ch → Звонок" if sent_bh else "Плеер",
             }
         )
         return {
@@ -579,13 +603,13 @@ def create_app(
         studio_dir = cfg.resolved_samples_dir / "studio"
         studio_dir.mkdir(parents=True, exist_ok=True)
         fname = f"ponte_out_{sess.partner_lang.lower().replace('-', '_')}_{uuid.uuid4().hex[:6]}.wav"
-        save_wav(studio_dir / fname, synth.audio, synth.sample_rate)
+        wav_path = studio_dir / fname
+        save_wav(wav_path, synth.audio, synth.sample_rate)
 
         sent_bh = False
         if req.send_to_blackhole:
-            sent_bh = await asyncio.to_thread(
-                play_audio_to_blackhole, synth.audio, synth.sample_rate
-            )
+            live_monitor.mark_outgoing_speech(synth.duration_s)
+            sent_bh = await asyncio.to_thread(play_wav_to_call_channel, wav_path)
 
         sess.turns.append(
             {
@@ -593,6 +617,8 @@ def create_app(
                 "original": req.user_thought.strip(),
                 "text": spoken,
                 "lang": sess.partner_lang,
+                "audio_url": f"/api/audio/studio/{fname}",
+                "channel": "BlackHole 2ch → Звонок" if sent_bh else "Плеер",
             }
         )
         return {
@@ -606,36 +632,160 @@ def create_app(
             "suggestions": sess.suggested_replies,
         }
 
-    @app.post("/api/ponte/listen")
-    async def api_ponte_listen(req: PonteListenRequest) -> dict[str, Any]:
-        sess = _get_or_create_ponte_session(req.session_id, req.partner_lang, req.my_lang)
+    async def _process_incoming_partner_phrase(
+        sess: PonteCopilotSession,
+        partner_text: str,
+        *,
+        speak_incoming: bool,
+        listen_device: str | None,
+        tts_provider_name: str,
+    ) -> dict[str, Any]:
         analysis = await translate_incoming_and_suggest_replies(
             cfg,
-            partner_text=req.partner_text,
+            partner_text=partner_text,
             partner_lang=sess.partner_lang,
             my_lang=sess.my_lang,
             history=sess.turns,
         )
-        sess.turns.append(
-            {
-                "role": "partner",
-                "original": req.partner_text.strip(),
-                "text": analysis["translation"],
-                "lang": sess.partner_lang,
-            }
-        )
+        incoming_audio_url: str | None = None
+        in_wav_to_play: Path | None = None
+        if speak_incoming and analysis["translation"].strip():
+            try:
+                in_tts = await get_cached_tts(tts_provider_name, sess.my_lang)
+                in_synth = await in_tts.synthesize_async(analysis["translation"])
+                studio_dir = cfg.resolved_samples_dir / "studio"
+                studio_dir.mkdir(parents=True, exist_ok=True)
+                in_fname = f"ponte_in_{sess.my_lang.lower().replace('-', '_')}_{uuid.uuid4().hex[:6]}.wav"
+                in_wav_to_play = studio_dir / in_fname
+                save_wav(in_wav_to_play, in_synth.audio, in_synth.sample_rate)
+                incoming_audio_url = f"/api/audio/studio/{in_fname}"
+            except Exception as exc:
+                logger.warning(f"Incoming personal headphone TTS synthesis failed: {exc}")
+
+        turn_entry: dict[str, Any] = {
+            "role": "partner",
+            "original": partner_text.strip(),
+            "text": analysis["translation"],
+            "lang": sess.partner_lang,
+            "audio_url": incoming_audio_url,
+            "channel": f"Наушники ({listen_device or 'динамики'})" if in_wav_to_play else "Субтитры",
+        }
+        sess.turns.append(turn_entry)
         if analysis["essence_bullets"]:
             sess.essence_bullets = analysis["essence_bullets"]
         sess.suggested_replies = analysis["suggestions"]
 
+        # Play voice-over asynchronously into personal output so subtitles appear immediately
+        if in_wav_to_play is not None:
+            wav_ref = in_wav_to_play
+
+            async def _play_personal_bg() -> None:
+                ok_play, dev_used = await asyncio.to_thread(
+                    play_wav_to_personal_output, wav_ref, listen_device
+                )
+                if ok_play:
+                    turn_entry["channel"] = f"Наушники ({dev_used})"
+
+            asyncio.create_task(_play_personal_bg())
+
         return {
             "session_id": sess.session_id,
-            "partner_original": req.partner_text.strip(),
+            "partner_original": partner_text.strip(),
             "translation": analysis["translation"],
+            "incoming_audio_url": incoming_audio_url,
+            "played_on_device": listen_device,
             "turns": sess.turns,
             "essence_bullets": sess.essence_bullets,
             "suggestions": sess.suggested_replies,
         }
+
+    @app.post("/api/ponte/listen")
+    async def api_ponte_listen(req: PonteListenRequest) -> dict[str, Any]:
+        sess = _get_or_create_ponte_session(req.session_id, req.partner_lang, req.my_lang)
+        return await _process_incoming_partner_phrase(
+            sess,
+            req.partner_text,
+            speak_incoming=req.speak_incoming,
+            listen_device=req.listen_device,
+            tts_provider_name=req.provider,
+        )
+
+    @app.get("/api/ponte/session/{session_id}")
+    async def api_ponte_get_session(session_id: str) -> dict[str, Any]:
+        sid = sanitize_call_id(session_id)
+        sess = ponte_sessions.get(sid)
+        if sess is None:
+            return {
+                "session_id": sid,
+                "turns": [],
+                "essence_bullets": [],
+                "suggestions": [],
+                "live": live_monitor.get_state(),
+            }
+        return {
+            "session_id": sess.session_id,
+            "turns": sess.turns,
+            "essence_bullets": sess.essence_bullets,
+            "suggestions": sess.suggested_replies,
+            "live": live_monitor.get_state(),
+        }
+
+    @app.post("/api/ponte/live/start")
+    async def api_ponte_live_start(req: PonteLiveStartRequest) -> dict[str, Any]:
+        sess = _get_or_create_ponte_session(req.session_id, req.partner_lang, req.my_lang)
+
+        async def _handle_tapped_wav(wav_path: Path) -> bool:
+            from br_caller.stt.factory import LocalWhisperTranscriber
+            from br_caller.voice_clone import _decode_any_audio_bytes
+
+            raw_bytes = await asyncio.to_thread(wav_path.read_bytes)
+            audio_arr, sr = await asyncio.to_thread(_decode_any_audio_bytes, raw_bytes, wav_path.name)
+            p_prof = get_language_profile(sess.partner_lang)
+            transcriber = stt_holder.get(p_prof.whisper_lang)
+            if transcriber is None:
+                stt_cfg = cfg.model_copy(update={"stt_language": p_prof.whisper_lang})
+                transcriber = LocalWhisperTranscriber(stt_cfg)
+                stt_holder[p_prof.whisper_lang] = transcriber
+            text = (await asyncio.to_thread(transcriber.transcribe_array, audio_arr, sr)).strip()
+            if is_likely_whisper_hallucination(text):
+                return False
+            await _process_incoming_partner_phrase(
+                sess,
+                text,
+                speak_incoming=live_monitor.speak_incoming,
+                listen_device=live_monitor.listen_device,
+                tts_provider_name=live_monitor.tts_provider,
+            )
+            return True
+
+        try:
+            state = await live_monitor.start(
+                session_id=sess.session_id,
+                source_bundle_id=req.source_bundle_id,
+                source_label=req.source_label,
+                my_lang=sess.my_lang,
+                partner_lang=sess.partner_lang,
+                tts_provider=req.provider,
+                listen_device=req.listen_device,
+                speak_incoming=req.speak_incoming,
+                mute_original=req.mute_original,
+                on_captured_wav=_handle_tapped_wav,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc))
+
+        return {
+            "session_id": sess.session_id,
+            "live": state,
+            "turns": sess.turns,
+            "essence_bullets": sess.essence_bullets,
+            "suggestions": sess.suggested_replies,
+        }
+
+    @app.post("/api/ponte/live/stop")
+    async def api_ponte_live_stop() -> dict[str, Any]:
+        state = await live_monitor.stop()
+        return {"live": state}
 
     @app.get("/api/places/search")
     async def api_search_places(

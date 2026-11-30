@@ -184,8 +184,22 @@ const FALLBACK_PRESETS: Record<
 };
 
 export function App() {
-  const [uiLang, setUiLang] = useState<LangCode>("RU");
-  const [voiceLang, setVoiceLang] = useState<LangCode>("PT-BR");
+  const [uiLang, setUiLang] = useState<LangCode>(() => {
+    try {
+      const saved = localStorage.getItem("ponte_native_lang") as LangCode | null;
+      return saved && ["EN", "PT-BR", "ES", "RU"].includes(saved) ? saved : "RU";
+    } catch {
+      return "RU";
+    }
+  });
+  const [voiceLang, setVoiceLang] = useState<LangCode>(() => {
+    try {
+      const saved = localStorage.getItem("ponte_reply_lang") as LangCode | null;
+      return saved && ["EN", "PT-BR", "ES", "RU"].includes(saved) ? saved : "PT-BR";
+    } catch {
+      return "PT-BR";
+    }
+  });
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     try {
       return localStorage.getItem("brcaller_theme") === "dark" ? "dark" : "light";
@@ -193,8 +207,8 @@ export function App() {
       return "light";
     }
   });
-  const [activeTab, setActiveTab] = useState<AppTabMode>("all");
-  const [showGuide, setShowGuide] = useState<boolean>(true);
+  const [activeTab, setActiveTab] = useState<AppTabMode>("ponte");
+  const [showGuide, setShowGuide] = useState<boolean>(false);
   const [showAbout, setShowAbout] = useState<boolean>(false);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [ttsProvider, setTtsProvider] = useState<string>("kokoro");
@@ -526,18 +540,36 @@ export function App() {
     }
   };
 
-  const handleSelectGlobalLanguage = (code: LangCode) => {
+  const handleSelectNativeLanguage = (code: LangCode) => {
     setUiLang(code);
-    setVoiceLang(code);
-    const preset = getLangPreset(code);
-    setStudioText(preset.demoText);
-    if (!simSessionId) {
-      setSimGoal(preset.goal);
+    try {
+      localStorage.setItem("ponte_native_lang", code);
+    } catch {
+      // Ignore storage error
+    }
+    if (voiceLang === code) {
+      const fallbackReply: LangCode = code === "RU" ? "PT-BR" : "RU";
+      setVoiceLang(fallbackReply);
+      try {
+        localStorage.setItem("ponte_reply_lang", fallbackReply);
+      } catch {
+        // Ignore storage error
+      }
+      const preset = getLangPreset(fallbackReply);
+      setStudioText(preset.demoText);
+      if (!simSessionId) {
+        setSimGoal(preset.goal);
+      }
     }
   };
 
   const handleSelectVoiceLanguage = (code: LangCode) => {
     setVoiceLang(code);
+    try {
+      localStorage.setItem("ponte_reply_lang", code);
+    } catch {
+      // Ignore storage error
+    }
     const preset = getLangPreset(code);
     setStudioText(preset.demoText);
     if (!simSessionId) {
@@ -798,7 +830,7 @@ export function App() {
               <div className="flex flex-wrap items-center gap-2 text-sm font-bold tracking-tight text-[#222731]">
                 <span>Ponte</span>
                 <span className="neu-inset-pill px-2 py-0.5 font-mono text-[10px] font-semibold text-[#2546C8]">
-                  v0.2.1 · by Ternara Studio
+                  v0.3.0 · by Ternara Studio
                 </span>
                 <span className="h-2 w-2 rounded-full bg-[#10B981]" title="Engine Online" />
               </div>
@@ -807,33 +839,12 @@ export function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <span className="hidden items-center gap-1.5 text-xs font-medium text-[#697384] sm:flex">
-              <Globe className="h-3.5 w-3.5 text-[#2546C8]" />
-              {t.uiLangLabel}:
-            </span>
-            <div
-              role="group"
-              aria-label="Select language"
-              className="neu-inset-pill inline-flex items-center p-1"
-            >
-              {LANG_OPTIONS.map((opt) => {
-                const active = uiLang === opt.code;
-                return (
-                  <button
-                    key={opt.code}
-                    type="button"
-                    onClick={() => handleSelectGlobalLanguage(opt.code)}
-                    className={`cursor-pointer rounded-full px-3.5 py-1 text-xs font-semibold ${
-                      active
-                        ? "neu-btn-primary"
-                        : "text-[#5B6576] hover:text-[#222731]"
-                    }`}
-                    title={opt.label}
-                  >
-                    {opt.badge}
-                  </button>
-                );
-              })}
+            {/* Live Channel Route Pill */}
+            <div className="neu-inset-pill hidden items-center gap-2 px-3.5 py-1.5 font-mono text-xs font-bold text-[#2546C8] sm:inline-flex">
+              <Globe className="h-3.5 w-3.5" />
+              <span>
+                {uiLang} ⇄ {voiceLang}
+              </span>
             </div>
 
             {/* Dark / Light Theme Toggle Button */}
@@ -897,11 +908,11 @@ export function App() {
           >
             {(
               [
+                { id: "ponte", label: "1. Живой звонок · Google Meet" },
+                { id: "dialer", label: "2. Поиск мест и авто-звонок" },
+                { id: "voice", label: "3. Мой голос (клонирование)" },
+                { id: "simulator", label: "4. Симулятор IVR и архив" },
                 { id: "all", label: "Все разделы" },
-                { id: "ponte", label: "Ponte · Видеозвонок и суфлёр" },
-                { id: "dialer", label: "Поиск мест и авто-звонок" },
-                { id: "voice", label: "Мой голос и студия" },
-                { id: "simulator", label: "Симулятор IVR и архив" },
               ] as { id: AppTabMode; label: string }[]
             ).map((tab) => {
               const active = activeTab === tab.id;
@@ -1179,66 +1190,156 @@ export function App() {
       )}
 
       {/* Main Sculpted Workspace Grid */}
-      <main className="mx-auto max-w-6xl space-y-8 px-4 py-6 pb-16">
-        {/* Global Call / Synthesis Language + Engine Selector Deck */}
-        <section className="neu-card p-5">
-          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-            <div>
-              <RiseHeading
-                tag="h4"
-                className="text-sm font-bold tracking-tight text-[#222731]"
-              >
-                {t.voiceLangLabel}
-              </RiseHeading>
-              <p className="mt-1 text-xs font-medium text-[#737D8C]">
-                LLM:{" "}
-                <span className="font-mono font-semibold text-[#2B313B]">
-                  {config?.llm_provider || "ollama"}/{config?.llm_model || "qwen2.5:7b"}
-                </span>
-                {" · "}
-                STT:{" "}
-                <span className="font-mono font-semibold text-[#2B313B]">
-                  {config?.stt_provider || "faster-whisper"}
-                </span>
-              </p>
+      <main className="mx-auto max-w-6xl space-y-8 px-4 py-5 pb-16">
+        {/* =====================================================================
+            STEP 1 & STEP 2: CRYSTAL-CLEAR LANGUAGE PAIR SELECTOR AT THE VERY TOP
+            ===================================================================== */}
+        <section aria-label="Выбор языков разговора" className="grid gap-5 lg:grid-cols-2">
+          {/* STEP 1: NATIVE LANGUAGE */}
+          <div className="neu-card p-6">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="neu-inset-pill px-3 py-1 font-mono text-[11px] font-bold text-[#2546C8]">
+                {uiLang === "RU"
+                  ? "ШАГ 1 · ВАШ КАНАЛ (НАУШНИКИ И ЭКРАН)"
+                  : uiLang === "PT-BR"
+                    ? "PASSO 1 · SEU CANAL (FONES E TELA)"
+                    : uiLang === "ES"
+                      ? "PASO 1 · TU CANAL (AURICULARES Y PANTALLA)"
+                      : "STEP 1 · YOUR CHANNEL (HEADPHONES & UI)"}
+              </span>
+              <span className="font-mono text-xs font-bold text-[#10B981]">
+                {LANG_OPTIONS.find((o) => o.code === uiLang)?.label}
+              </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="neu-inset-pill inline-flex flex-wrap items-center p-1">
-                {LANG_OPTIONS.map((opt) => {
-                  const active = voiceLang === opt.code;
-                  return (
-                    <button
-                      key={opt.code}
-                      type="button"
-                      onClick={() => handleSelectVoiceLanguage(opt.code)}
-                      className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-semibold ${
-                        active
-                          ? "neu-btn-primary"
-                          : "text-[#5B6576] hover:text-[#222731]"
-                      }`}
-                    >
-                      {opt.badge} · {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
+            <RiseHeading
+              tag="h2"
+              className="text-lg font-bold tracking-tight text-[#222731] sm:text-xl"
+            >
+              {uiLang === "RU"
+                ? "Выберите родной язык"
+                : uiLang === "PT-BR"
+                  ? "Escolha seu idioma nativo"
+                  : uiLang === "ES"
+                    ? "Seleccione su idioma nativo"
+                    : "Select your native language"}
+            </RiseHeading>
+            <p className="mt-1.5 text-xs leading-relaxed text-[#646E80]">
+              {uiLang === "RU"
+                ? "На вашем родном языке отображается интерфейс, подсказки суфлёра, а также звучит перевод речи собеседника в ваших наушниках."
+                : uiLang === "PT-BR"
+                  ? "Idioma da interface, das sugestões e da tradução que você ouve nos seus fones."
+                  : uiLang === "ES"
+                    ? "Idioma de la interfaz, sugerencias y la traducción que escuchas en tus auriculares."
+                    : "Used for the app interface, reply coach, and incoming partner translation in your headphones."}
+            </p>
 
-              <div className="flex items-center gap-2">
-                <label className="text-xs font-semibold text-[#646E80]">{t.engineLabel}:</label>
-                <select
-                  value={ttsProvider}
-                  onChange={(e) => setTtsProvider(e.target.value)}
-                  className="neu-row cursor-pointer rounded-full px-4 py-2 text-xs font-semibold text-[#222731] focus:outline-none"
-                >
-                  {voiceProfile?.exists && (
-                    <option value="my-voice">★ {t.myVoiceOptionLabel}</option>
-                  )}
-                  <option value="kokoro">Kokoro-82M (Ultra-Fast)</option>
-                  <option value="chatterbox-mlx">Chatterbox V3 (MLX Expressive)</option>
-                  <option value="qwen3-mlx">Qwen3-TTS VoiceDesign (MLX)</option>
-                </select>
-              </div>
+            <div
+              role="group"
+              aria-label="Выберите родной язык"
+              className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4"
+            >
+              {LANG_OPTIONS.map((opt) => {
+                const active = uiLang === opt.code;
+                return (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    onClick={() => handleSelectNativeLanguage(opt.code)}
+                    className={`cursor-pointer rounded-2xl px-3 py-2.5 text-center text-xs font-semibold ${
+                      active
+                        ? "neu-btn-primary"
+                        : "neu-btn text-[#3B4454] hover:text-[#222731]"
+                    }`}
+                  >
+                    <div className="font-mono text-xs font-bold">{opt.badge}</div>
+                    <div className="mt-0.5 text-[11px] opacity-90">{opt.label}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* STEP 2: PARTNER / REPLY LANGUAGE */}
+          <div className="neu-card p-6">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="neu-inset-pill px-3 py-1 font-mono text-[11px] font-bold text-[#2546C8]">
+                {uiLang === "RU"
+                  ? "ШАГ 2 · КАНАЛ В ЗВОНОК (GOOGLE MEET · BLACKHOLE 2CH)"
+                  : uiLang === "PT-BR"
+                    ? "PASSO 2 · CANAL DA CHAMADA (GOOGLE MEET · BLACKHOLE 2CH)"
+                    : uiLang === "ES"
+                      ? "PASO 2 · CANAL DE LLAMADA (GOOGLE MEET · BLACKHOLE 2CH)"
+                      : "STEP 2 · CALL CHANNEL (GOOGLE MEET · BLACKHOLE 2CH)"}
+              </span>
+              <span className="font-mono text-xs font-bold text-[#2546C8]">
+                {uiLang} → {voiceLang}
+              </span>
+            </div>
+
+            <RiseHeading
+              tag="h2"
+              className="text-lg font-bold tracking-tight text-[#222731] sm:text-xl"
+            >
+              {uiLang === "RU"
+                ? "Выберите язык, на котором вы будете отвечать собеседнику"
+                : uiLang === "PT-BR"
+                  ? "Escolha o idioma em que você responderá na chamada"
+                  : uiLang === "ES"
+                    ? "Seleccione el idioma en el que responderá a su interlocutor"
+                    : "Select the language you will speak back to your partner"}
+            </RiseHeading>
+            <p className="mt-1.5 text-xs leading-relaxed text-[#646E80]">
+              {uiLang === "RU"
+                ? "Вы говорите или пишете на родном языке — Ponte переводит на этот язык и передаёт звук напрямую в микрофон Google Meet (BlackHole 2ch)."
+                : uiLang === "PT-BR"
+                  ? "Você fala no seu idioma nativo e o Ponte traduz e envia a voz direto para o Google Meet (BlackHole 2ch)."
+                  : uiLang === "ES"
+                    ? "Hablas en tu idioma nativo y Ponte traduce y envía la voz directo a Google Meet (BlackHole 2ch)."
+                    : "Speak in your native language — Ponte translates and sends natural voice directly into Google Meet via BlackHole 2ch."}
+            </p>
+
+            <div
+              role="group"
+              aria-label="Выберите язык ответа собеседнику"
+              className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4"
+            >
+              {LANG_OPTIONS.map((opt) => {
+                const active = voiceLang === opt.code;
+                return (
+                  <button
+                    key={opt.code}
+                    type="button"
+                    onClick={() => handleSelectVoiceLanguage(opt.code)}
+                    className={`cursor-pointer rounded-2xl px-3 py-2.5 text-center text-xs font-semibold ${
+                      active
+                        ? "neu-btn-primary"
+                        : "neu-btn text-[#3B4454] hover:text-[#222731]"
+                    }`}
+                  >
+                    <div className="font-mono text-xs font-bold">{opt.badge}</div>
+                    <div className="mt-0.5 text-[11px] opacity-90">{opt.label}</div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+              <span className="font-medium text-[#646E80]">
+                {uiLang === "RU" ? "Голос ответа в звонок:" : "Outgoing call voice:"}
+              </span>
+              <select
+                value={ttsProvider}
+                onChange={(e) => setTtsProvider(e.target.value)}
+                className="neu-row cursor-pointer rounded-full px-4 py-1.5 text-xs font-semibold text-[#222731] focus:outline-none"
+              >
+                {voiceProfile?.exists && (
+                  <option value="my-voice">★ {t.myVoiceOptionLabel}</option>
+                )}
+                <option value="kokoro">Kokoro-82M (Быстрый нейро-голос)</option>
+                <option value="chatterbox-mlx">Chatterbox V3 (MLX Выразительный)</option>
+                <option value="qwen3-mlx">Qwen3-TTS VoiceDesign (MLX)</option>
+              </select>
             </div>
           </div>
         </section>
@@ -1254,7 +1355,7 @@ export function App() {
           onAssignPlaceToDialer={(place) => {
             if (place.phone) setToNumber(place.phone);
             setTargetName(place.name);
-            setActiveTab("all");
+            setActiveTab("dialer");
             setTimeout(() => {
               dialerSectionRef.current?.scrollIntoView({ behavior: "instant", block: "start" });
             }, 40);
@@ -2065,7 +2166,7 @@ export function App() {
                   {uiLang === "RU" ? "Версия и сборка" : "Version & Build"}
                 </div>
                 <div className="mt-1 font-mono text-sm font-bold text-[#2546C8]">
-                  v0.2.1 (Build 25)
+                  v0.3.0 (Build 26)
                 </div>
                 <div className="mt-1 font-mono text-[11px] text-[#646E80]">
                   macOS arm64 · Apple Silicon
@@ -2107,7 +2208,7 @@ export function App() {
             <span>All rights reserved.</span>
             <span className="hidden text-[#8C96A6] sm:inline">·</span>
             <span className="font-mono text-[11px] text-[#5B6576]">
-              Ponte v0.2.1 · app.ponte.translator
+              Ponte v0.3.0 · app.ponte.translator
             </span>
           </div>
 

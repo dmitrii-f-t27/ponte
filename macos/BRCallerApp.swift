@@ -121,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             defer: false
         )
         window.minSize = NSSize(width: 920, height: 640)
-        window.title = "Ponte 0.2.1 — Ternara Studio (EN · PT-BR · ES · RU)"
+        window.title = "Ponte 0.3.0 — Ternara Studio (EN · PT-BR · ES · RU)"
         window.backgroundColor = porcelain
         window.center()
 
@@ -217,7 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                let text = String(data: data, encoding: .utf8),
                text.contains("\"Ponte\"")
             {
-                if !requireCurrentVersion || text.contains("\"0.2.1\"") {
+                if !requireCurrentVersion || text.contains("\"0.3.0\"") {
                     matched = true
                 }
             }
@@ -278,13 +278,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     private func cleanupStaleStandaloneProcesses(at root: String) {
-        let primary = "/Volumes/SSDD/PROGS/br-caller"
-        if root == primary { return }
-        let killProc = Process()
-        killProc.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-        killProc.arguments = ["-f", "Application Support/Ponte/.venv"]
-        try? killProc.run()
-        killProc.waitUntilExit()
+        for pattern in ["br-caller ui", "-m br_caller ui", "Application Support/Ponte/.venv"] {
+            let killProc = Process()
+            killProc.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+            killProc.arguments = ["-f", pattern]
+            try? killProc.run()
+            killProc.waitUntilExit()
+        }
+        Thread.sleep(forTimeInterval: 0.25)
     }
 
     private func bootstrapStandaloneWorkspaceIfNeeded(at targetPath: String) {
@@ -408,9 +409,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
 
-            // 1. Fast path: an up-to-date Ponte 0.2.1 server is already warm on 8765
-            if self.checkPonteHealth(port: 8765, requireCurrentVersion: true) {
-                self.activePort = 8765
+            // 1. Always spawn backend as a direct child of Ponte.app so macOS TCC attributes
+            //    Core Audio Process Tap & Microphone permissions to app.ponte.translator.
+            if self.spawnedBackendByUs, self.checkPonteHealth(port: self.activePort, requireCurrentVersion: true) {
                 DispatchQueue.main.async { self.presentWebUI() }
                 return
             }
@@ -459,7 +460,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             self.activePort = chosenPort
 
             DispatchQueue.main.async {
-                self.statusLabel.stringValue = "Открытие студии Ponte 0.2.1 (порт \(chosenPort))…"
+                self.statusLabel.stringValue = "Открытие студии Ponte 0.3.0 (порт \(chosenPort))…"
             }
 
             let proc = Process()
@@ -471,6 +472,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             env["HF_HOME"] = root + "/.cache/huggingface"
             env["HUGGINGFACE_HUB_CACHE"] = root + "/.cache/huggingface/hub"
             env["PYTHONUNBUFFERED"] = "1"
+            if let bundledProbe = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("AudioProbe").path,
+               FileManager.default.fileExists(atPath: bundledProbe)
+            {
+                env["PONTE_AUDIO_PROBE"] = bundledProbe
+            }
             proc.environment = env
 
             let logDir = root + "/.cache/logs"
