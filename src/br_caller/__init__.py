@@ -1,5 +1,5 @@
 """Ponte — Multilingual AI Voice & Call Multitool by Ternara Studio."""
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 __author__ = "Ternara Studio"
 __copyright__ = "Copyright (c) 2026 Ternara Studio"

@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="0.2.0"
-BUILD_NUM="24"
+VERSION="0.2.1"
+BUILD_NUM="25"
 APP="$ROOT/dist/Ponte.app"
 ICONSET="$ROOT/.cache/NeuAppIcon.iconset"
 ICNS="$ROOT/.cache/NeuAppIcon.icns"

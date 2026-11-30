@@ -32,7 +32,7 @@ xattr -c "$ZIP" >/dev/null 2>&1 || true
 ln -s /Applications "$STAGE/Applications"
 
 cat > "$STAGE/КАК УСТАНОВИТЬ.txt" <<'EOF'
-Ponte v0.2.0 — Голосовой AI-мультитул для видеозвонков и авто-звонков
+Ponte v0.2.1 — Голосовой AI-мультитул для видеозвонков и авто-звонков
 Разработчик: Ternara Studio (© 2026 Ternara Studio. All rights reserved.)
 Идентификатор пакета: app.ponte.translator
 

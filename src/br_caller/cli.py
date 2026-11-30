@@ -15,8 +15,6 @@ from rich.table import Table
 
 from br_caller.config import Settings
 from br_caller.prompts import DEMO_VOICE_TEXT_PT_BR
-from br_caller.simulator import run_local_simulation
-from br_caller.telephony.twilio_client import place_outbound_call
 from br_caller.tts import SUPPORTED_TTS_PROVIDERS, create_tts_provider, inspect_wav
 
 app = typer.Typer(
@@ -253,6 +251,7 @@ def simulate(
 
     settings = Settings(**overrides)
     settings.ensure_local_caches()
+    from br_caller.simulator import run_local_simulation
 
     asyncio.run(
         run_local_simulation(
@@ -378,6 +377,8 @@ def call_cmd(
     """Launch an outbound Brazilian Portuguese AI phone call via Twilio REST API."""
     settings = Settings()
     settings.ensure_local_caches()
+    from br_caller.telephony.twilio_client import place_outbound_call
+
     try:
         result = place_outbound_call(
             settings,

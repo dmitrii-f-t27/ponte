@@ -1,8 +1,9 @@
-# Ponte 0.2.0
+# Ponte 0.2.1
 
 **Multilingual AI Voice & Call Multitool for macOS (Apple Silicon) — Built by Ternara Studio (`© 2026 Ternara Studio`).**
 
-### What's New in Ponte 0.2.0 (Build 24)
+### What's New in Ponte 0.2.1 (Build 25)
+- **Instant Cold-Boot on Clean Macs (~3s):** Moved `Kokoro-82M` (~354 MB) model download & warmup into a non-blocking background `asyncio` task after `uvicorn` startup, deferred heavy `Pipecat`/`Torch`/`Whisper` imports until first call, switched standalone supervisor to direct `.venv/bin/python -m br_caller` execution with automatic free-port selection (`8765–8785`), live bootstrap progress, spinner, and one-click retry/log inspection.
 - **Unified Neumorphic Studio (`EN | PT-BR | ES | RU`, Light & Dark Theme):** Tactile Soft-UI desktop window (`WKWebView` + `AppKit`) with automatic background supervisor for local `Ollama` + `Kokoro-82M` / `Chatterbox Multilingual V3 MLX` voice servers, interactive 4-step onboarding guide, and contextual `?` tooltips.
 - **Live Video Call Co-Pilot (`BlackHole 2ch`):** Real-time partner greeting, natural human speech translation into Meet / Zoom / Telegram / WhatsApp, rolling conversation essence summary, and 3 one-click contextual reply suggestions.
 - **Zero-Shot Personal Voice Cloning (10–15s):** Record 10–15 seconds of your own voice on-device to speak in **your own voice** across Portuguese (`PT-BR`), English (`EN`), Spanish (`ES`), and Russian (`RU`).

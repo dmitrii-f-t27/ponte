@@ -798,7 +798,7 @@ export function App() {
               <div className="flex flex-wrap items-center gap-2 text-sm font-bold tracking-tight text-[#222731]">
                 <span>Ponte</span>
                 <span className="neu-inset-pill px-2 py-0.5 font-mono text-[10px] font-semibold text-[#2546C8]">
-                  v0.2.0 · by Ternara Studio
+                  v0.2.1 · by Ternara Studio
                 </span>
                 <span className="h-2 w-2 rounded-full bg-[#10B981]" title="Engine Online" />
               </div>
@@ -2065,7 +2065,7 @@ export function App() {
                   {uiLang === "RU" ? "Версия и сборка" : "Version & Build"}
                 </div>
                 <div className="mt-1 font-mono text-sm font-bold text-[#2546C8]">
-                  v0.2.0 (Build 24)
+                  v0.2.1 (Build 25)
                 </div>
                 <div className="mt-1 font-mono text-[11px] text-[#646E80]">
                   macOS arm64 · Apple Silicon
@@ -2107,7 +2107,7 @@ export function App() {
             <span>All rights reserved.</span>
             <span className="hidden text-[#8C96A6] sm:inline">·</span>
             <span className="font-mono text-[11px] text-[#5B6576]">
-              Ponte v0.2.0 · app.ponte.translator
+              Ponte v0.2.1 · app.ponte.translator
             </span>
           </div>
 

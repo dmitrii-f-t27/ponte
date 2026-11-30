@@ -1,7 +1,7 @@
 {
   "name": "ponte-web",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Ponte — Multilingual AI Voice & Call Multitool UI by Ternara Studio",
   "author": "Ternara Studio",
   "license": "MIT",

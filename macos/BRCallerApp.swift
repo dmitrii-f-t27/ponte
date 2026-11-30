@@ -1,16 +1,28 @@
 import AppKit
 import AVFoundation
+import Darwin
 import Foundation
 import WebKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate {
     private var window: NSWindow!
     private var webView: WKWebView!
+    private var spinner: NSProgressIndicator!
     private var statusLabel: NSTextField!
+    private var retryButton: NSButton!
+    private var openLogButton: NSButton!
     private var backendProcess: Process?
     private var spawnedBackendByUs = false
-    private let serverURL = URL(string: "http://127.0.0.1:8765")!
-    private let healthURL = URL(string: "http://127.0.0.1:8765/health")!
+    private var activePort: Int = 8765
+    private var lastLogPath: String = ""
+
+    private var serverURL: URL {
+        URL(string: "http://127.0.0.1:\(activePort)")!
+    }
+
+    private var healthURL: URL {
+        URL(string: "http://127.0.0.1:\(activePort)/health")!
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMainMenu()
@@ -83,6 +95,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         webView?.load(URLRequest(url: serverURL))
     }
 
+    @objc private func handleRetryClicked() {
+        retryButton.isHidden = true
+        openLogButton.isHidden = true
+        spinner.isHidden = false
+        spinner.startAnimation(nil)
+        statusLabel.stringValue = "Повторный запуск голосового движка Ponte…"
+        startServicesAndLoadUI()
+    }
+
+    @objc private func handleOpenLogClicked() {
+        guard !lastLogPath.isEmpty else { return }
+        NSWorkspace.shared.open(URL(fileURLWithPath: lastLogPath))
+    }
+
     // MARK: - Neumorphic Native Window + WKWebView
 
     private func setupWindow() {
@@ -95,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             defer: false
         )
         window.minSize = NSSize(width: 920, height: 640)
-        window.title = "Ponte 0.2.0 — Ternara Studio (EN · PT-BR · ES · RU)"
+        window.title = "Ponte 0.2.1 — Ternara Studio (EN · PT-BR · ES · RU)"
         window.backgroundColor = porcelain
         window.center()
 
@@ -113,18 +139,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         webView.setValue(false, forKey: "drawsBackground")
         webView.isHidden = true
 
-        statusLabel = NSTextField(labelWithString: "Запуск голосового движка Ponte…")
-        statusLabel.font = NSFont.systemFont(ofSize: 15, weight: .semibold)
+        spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .regular
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        spinner.startAnimation(nil)
+
+        statusLabel = NSTextField(wrappingLabelWithString: "Запуск голосового движка Ponte…")
+        statusLabel.font = NSFont.systemFont(ofSize: 14, weight: .medium)
         statusLabel.textColor = NSColor(calibratedRed: 43 / 255.0, green: 49 / 255.0, blue: 59 / 255.0, alpha: 1.0)
         statusLabel.alignment = .center
+        statusLabel.maximumNumberOfLines = 12
+        statusLabel.preferredMaxLayoutWidth = 680
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        container.addSubview(statusLabel)
+        retryButton = NSButton(title: "Повторить запуск", target: self, action: #selector(handleRetryClicked))
+        retryButton.bezelStyle = .rounded
+        retryButton.isHidden = true
+        retryButton.translatesAutoresizingMaskIntoConstraints = false
+
+        openLogButton = NSButton(title: "Открыть лог", target: self, action: #selector(handleOpenLogClicked))
+        openLogButton.bezelStyle = .rounded
+        openLogButton.isHidden = true
+        openLogButton.translatesAutoresizingMaskIntoConstraints = false
+
+        let btnRow = NSStackView(views: [retryButton, openLogButton])
+        btnRow.orientation = .horizontal
+        btnRow.spacing = 12
+        btnRow.translatesAutoresizingMaskIntoConstraints = false
+
+        let stack = NSStackView(views: [spinner, statusLabel, btnRow])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 14
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        container.addSubview(stack)
         container.addSubview(webView)
         NSLayoutConstraint.activate([
-            statusLabel.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            statusLabel.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 620),
+            stack.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 680),
         ])
 
         window.contentView = container
@@ -149,14 +204,87 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         return ok
     }
 
+    private func checkPonteHealth(port: Int, requireCurrentVersion: Bool = false) -> Bool {
+        guard let url = URL(string: "http://127.0.0.1:\(port)/health") else { return false }
+        var req = URLRequest(url: url, timeoutInterval: 1.2)
+        req.httpMethod = "GET"
+        let sem = DispatchSemaphore(value: 0)
+        var matched = false
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
+            if let http = resp as? HTTPURLResponse,
+               (200 ..< 300).contains(http.statusCode),
+               let data = data,
+               let text = String(data: data, encoding: .utf8),
+               text.contains("\"Ponte\"")
+            {
+                if !requireCurrentVersion || text.contains("\"0.2.1\"") {
+                    matched = true
+                }
+            }
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + 1.5)
+        return matched
+    }
+
+    private func isTCPPortFree(_ port: Int) -> Bool {
+        let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { Darwin.close(fd) }
+
+        var reuse: Int32 = 1
+        Darwin.setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = in_port_t(UInt16(port).bigEndian)
+        addr.sin_addr.s_addr = Darwin.inet_addr("127.0.0.1")
+
+        let bindRes = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        return bindRes == 0
+    }
+
+    private func pickAvailablePort() -> Int {
+        for candidate in 8765 ... 8785 {
+            if isTCPPortFree(candidate) {
+                return candidate
+            }
+        }
+        return 8765
+    }
+
+    private func readTail(of path: String, maxLines: Int = 6) -> String {
+        guard let content = try? String(contentsOfFile: path, encoding: .utf8) else { return "" }
+        let lines = content
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return lines.suffix(maxLines).joined(separator: "\n")
+    }
+
     private func resolveWorkspaceRoot() -> String {
         let primary = "/Volumes/SSDD/PROGS/br-caller"
-        if FileManager.default.fileExists(atPath: primary + "/.venv/bin/br-caller") {
+        if FileManager.default.fileExists(atPath: primary + "/.venv/bin/python") {
             return primary
         }
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("Ponte", isDirectory: true)
         return appSupport.path
+    }
+
+    private func cleanupStaleStandaloneProcesses(at root: String) {
+        let primary = "/Volumes/SSDD/PROGS/br-caller"
+        if root == primary { return }
+        let killProc = Process()
+        killProc.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+        killProc.arguments = ["-f", "Application Support/Ponte/.venv"]
+        try? killProc.run()
+        killProc.waitUntilExit()
     }
 
     private func bootstrapStandaloneWorkspaceIfNeeded(at targetPath: String) {
@@ -186,11 +314,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         try? syncProc.run()
         syncProc.waitUntilExit()
 
-        let venvCli = targetPath + "/.venv/bin/br-caller"
-        if fm.fileExists(atPath: venvCli) { return }
+        let venvPython = targetPath + "/.venv/bin/python"
+        let sentinel = targetPath + "/.venv/.ponte_deps_installed"
+        if fm.fileExists(atPath: venvPython) && fm.fileExists(atPath: sentinel) {
+            return
+        }
+        // Also accept pre-existing complete venv from 0.2.0 if br_caller is already importable
+        if fm.fileExists(atPath: venvPython) {
+            let checkImport = Process()
+            checkImport.executableURL = URL(fileURLWithPath: venvPython)
+            checkImport.arguments = ["-c", "import fastapi, uvicorn, kokoro_onnx"]
+            try? checkImport.run()
+            checkImport.waitUntilExit()
+            if checkImport.terminationStatus == 0 {
+                // Update editable package metadata quickly without re-downloading wheels
+                let quickSync = Process()
+                quickSync.executableURL = URL(fileURLWithPath: "/bin/zsh")
+                quickSync.arguments = [
+                    "-c",
+                    "export PATH=\"/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:\(targetPath)/.cache/bin:/usr/bin:/bin\"; cd \"\(targetPath)\" && (command -v uv >/dev/null 2>&1 && uv pip install --python .venv/bin/python -e . --no-deps || .venv/bin/pip install -e . --no-deps) >/dev/null 2>&1 || true",
+                ]
+                try? quickSync.run()
+                quickSync.waitUntilExit()
+                fm.createFile(atPath: sentinel, contents: Data("ok".utf8))
+                return
+            }
+        }
 
+        let bootLog = targetPath + "/.cache/logs/bootstrap.log"
+        self.lastLogPath = bootLog
         DispatchQueue.main.async {
-            self.statusLabel.stringValue = "Первичная установка локального окружения Ponte 0.2.0 (1–2 мин)…"
+            self.statusLabel.stringValue = "Первичная установка компонентов Ponte 0.2.1 (занимает 2–5 мин только при самом первом запуске)…"
         }
 
         let copyScript = """
@@ -217,26 +371,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
           fi
           "$PY_BIN" -m venv .venv && .venv/bin/pip install -U pip && .venv/bin/pip install -e .
         fi
+        touch "\(sentinel)"
         """
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
         p.arguments = ["-c", copyScript]
-        let bootLog = targetPath + "/.cache/logs/bootstrap.log"
         fm.createFile(atPath: bootLog, contents: nil)
         if let fh = FileHandle(forWritingAtPath: bootLog) {
             p.standardOutput = fh
             p.standardError = fh
         }
         try? p.run()
-        p.waitUntilExit()
+        while p.isRunning {
+            let tailLine = self.readTail(of: bootLog, maxLines: 1)
+            if !tailLine.isEmpty {
+                DispatchQueue.main.async {
+                    self.statusLabel.stringValue = "Первичная установка Ponte 0.2.1 (только при первом запуске)…\n\(tailLine)"
+                }
+            }
+            Thread.sleep(forTimeInterval: 1.0)
+        }
+    }
+
+    private func showFailure(_ message: String, logPath: String) {
+        self.lastLogPath = logPath
+        DispatchQueue.main.async {
+            self.spinner.stopAnimation(nil)
+            self.spinner.isHidden = true
+            self.statusLabel.stringValue = message
+            self.retryButton.isHidden = false
+            self.openLogButton.isHidden = logPath.isEmpty
+        }
     }
 
     private func startServicesAndLoadUI() {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
 
-            // 1. Fast path: server is already warm
-            if self.checkHTTP(self.healthURL) {
+            // 1. Fast path: an up-to-date Ponte 0.2.1 server is already warm on 8765
+            if self.checkPonteHealth(port: 8765, requireCurrentVersion: true) {
+                self.activePort = 8765
                 DispatchQueue.main.async { self.presentWebUI() }
                 return
             }
@@ -251,6 +425,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                     openProc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
                     openProc.arguments = ["-g", "-a", "/Applications/Ollama.app"]
                     try? openProc.run()
+                } else if FileManager.default.fileExists(atPath: "/opt/homebrew/bin/ollama") {
+                    let oll = Process()
+                    oll.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/ollama")
+                    oll.arguments = ["serve"]
+                    try? oll.run()
                 } else if FileManager.default.fileExists(atPath: "/usr/local/bin/ollama") {
                     let oll = Process()
                     oll.executableURL = URL(fileURLWithPath: "/usr/local/bin/ollama")
@@ -259,35 +438,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                 }
             }
 
-            // 3. Resolve & start br-caller backend server
+            // 3. Resolve & bootstrap workspace, cleaning any stale standalone backend
             let root = self.resolveWorkspaceRoot()
+            self.cleanupStaleStandaloneProcesses(at: root)
             self.bootstrapStandaloneWorkspaceIfNeeded(at: root)
 
-            let cliPath = root + "/.venv/bin/br-caller"
-            guard FileManager.default.fileExists(atPath: cliPath) else {
-                DispatchQueue.main.async {
-                    self.statusLabel.stringValue = "Не удалось подготовить окружение Ponte (\(root)/.cache/logs/bootstrap.log). Проверьте подключение к интернету для первичной загрузки зависимостей."
-                }
+            let pythonPath = root + "/.venv/bin/python"
+            let bootLog = root + "/.cache/logs/bootstrap.log"
+            guard FileManager.default.fileExists(atPath: pythonPath) else {
+                let tail = self.readTail(of: bootLog, maxLines: 4)
+                let details = tail.isEmpty ? "" : "\n\n\(tail)"
+                self.showFailure(
+                    "Не удалось подготовить Python-окружение Ponte.\nПроверьте подключение к интернету и нажмите «Повторить запуск».\(details)",
+                    logPath: bootLog
+                )
                 return
             }
 
+            let chosenPort = self.pickAvailablePort()
+            self.activePort = chosenPort
+
             DispatchQueue.main.async {
-                self.statusLabel.stringValue = "Запуск голосового движка (Kokoro TTS + Pipecat)…"
+                self.statusLabel.stringValue = "Открытие студии Ponte 0.2.1 (порт \(chosenPort))…"
             }
 
             let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: cliPath)
+            proc.executableURL = URL(fileURLWithPath: pythonPath)
             proc.currentDirectoryURL = URL(fileURLWithPath: root)
-            proc.arguments = ["ui", "--host", "127.0.0.1", "--port", "8765", "--no-open"]
+            proc.arguments = ["-m", "br_caller", "ui", "--host", "127.0.0.1", "--port", "\(chosenPort)", "--no-open"]
             var env = ProcessInfo.processInfo.environment
             env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(NSHomeDirectory())/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
             env["HF_HOME"] = root + "/.cache/huggingface"
             env["HUGGINGFACE_HUB_CACHE"] = root + "/.cache/huggingface/hub"
+            env["PYTHONUNBUFFERED"] = "1"
             proc.environment = env
 
             let logDir = root + "/.cache/logs"
             try? FileManager.default.createDirectory(atPath: logDir, withIntermediateDirectories: true)
             let logPath = logDir + "/native_app_server.log"
+            self.lastLogPath = logPath
             FileManager.default.createFile(atPath: logPath, contents: nil)
             if let fh = FileHandle(forWritingAtPath: logPath) {
                 fh.seekToEndOfFile()
@@ -300,27 +489,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                 self.backendProcess = proc
                 self.spawnedBackendByUs = true
             } catch {
-                DispatchQueue.main.async {
-                    self.statusLabel.stringValue = "Ошибка запуска сервера: \(error.localizedDescription)"
-                }
+                self.showFailure(
+                    "Ошибка запуска сервера Ponte: \(error.localizedDescription)",
+                    logPath: logPath
+                )
                 return
             }
 
-            for _ in 0 ..< 60 {
-                if self.checkHTTP(self.healthURL) {
+            // Poll up to 180s while process is alive (with non-blocking lifespan it answers in ~0.5–2s)
+            for step in 0 ..< 360 {
+                if self.checkPonteHealth(port: chosenPort) {
                     DispatchQueue.main.async { self.presentWebUI() }
                     return
+                }
+                if !proc.isRunning {
+                    let tail = self.readTail(of: logPath, maxLines: 6)
+                    let details = tail.isEmpty ? "" : "\n\n\(tail)"
+                    self.showFailure(
+                        "Голосовой сервер завершился при старте (код \(proc.terminationStatus)).\(details)",
+                        logPath: logPath
+                    )
+                    return
+                }
+                if step > 0 && step % 6 == 0 {
+                    let tail = self.readTail(of: logPath, maxLines: 1)
+                    let elapsed = step / 2
+                    DispatchQueue.main.async {
+                        self.statusLabel.stringValue = tail.isEmpty
+                            ? "Инициализация компонентов Ponte (\(elapsed) сек)…"
+                            : "Инициализация компонентов Ponte (\(elapsed) сек)…\n\(tail)"
+                    }
                 }
                 Thread.sleep(forTimeInterval: 0.5)
             }
 
-            DispatchQueue.main.async {
-                self.statusLabel.stringValue = "Сервер не ответил за 30 сек. Проверьте лог: \(logPath)"
-            }
+            let tail = self.readTail(of: logPath, maxLines: 5)
+            self.showFailure(
+                "Сервер не ответил за 180 сек.\nЛог: \(logPath)\n\n\(tail)",
+                logPath: logPath
+            )
         }
     }
 
     private func presentWebUI() {
+        spinner.stopAnimation(nil)
+        spinner.isHidden = true
+        retryButton.isHidden = true
+        openLogButton.isHidden = true
         statusLabel.isHidden = true
         webView.isHidden = false
         webView.load(URLRequest(url: serverURL))

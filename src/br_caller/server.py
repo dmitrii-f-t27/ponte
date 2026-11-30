@@ -41,7 +41,6 @@ from br_caller.languages import (
     get_language_profile,
 )
 from br_caller.llm.chat_client import ToolCall, UnifiedChatClient
-from br_caller.pipeline.voice_pipeline import run_twilio_voice_session
 from br_caller.ponte_hub import (
     GREETINGS_BY_LANG,
     PonteCopilotSession,
@@ -53,7 +52,6 @@ from br_caller.ponte_hub import (
     translate_incoming_and_suggest_replies,
 )
 from br_caller.storage import CallRecord, CallStorage, sanitize_call_id
-from br_caller.stt.factory import LocalWhisperTranscriber
 from br_caller.summarizer import summarize_call
 from br_caller.telephony.call_registry import CallRegistry
 from br_caller.telephony.twilio_client import place_outbound_call
@@ -168,7 +166,8 @@ def create_app(
     voice_store = VoiceProfileStore(cfg.resolved_samples_dir)
     tts_cache: dict[tuple[str, str], TTSProvider] = {}
     tts_lock = asyncio.Lock()
-    stt_holder: dict[str, LocalWhisperTranscriber] = {}
+    stt_holder: dict[str, Any] = {}
+    warmup_state: dict[str, Any] = {"warming": False, "error": None}
     sim_sessions: dict[str, _ActiveSimSession] = {}
     ponte_sessions: dict[str, PonteCopilotSession] = {}
 
@@ -190,19 +189,33 @@ def create_app(
             tts_cache[key] = prov
             return prov
 
+    async def _background_tts_warmup() -> None:
+        warmup_state["warming"] = True
+        try:
+            prov = await get_cached_tts(cfg.tts_provider, "PT-BR")
+            logger.info(f"Pre-warmed TTS provider in background: {prov.voice_label}")
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            warmup_state["error"] = str(exc)
+            logger.warning(f"TTS pre-warm skipped/failed (will retry on call): {exc}")
+        finally:
+            warmup_state["warming"] = False
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        bg_task: asyncio.Task[None] | None = None
         if warmup_tts:
-            try:
-                prov = await get_cached_tts(cfg.tts_provider, "PT-BR")
-                logger.info(f"Pre-warmed TTS provider: {prov.voice_label}")
-            except Exception as exc:
-                logger.warning(f"TTS pre-warm skipped/failed (will retry on call): {exc}")
-        yield
+            bg_task = asyncio.create_task(_background_tts_warmup())
+        try:
+            yield
+        finally:
+            if bg_task is not None and not bg_task.done():
+                bg_task.cancel()
 
     app = FastAPI(
         title="Ponte",
-        version="0.2.0",
+        version="0.2.1",
         description="Ponte — Multilingual (EN / PT-BR / ES / RU) AI Voice & Call Multitool by Ternara Studio.",
         lifespan=lifespan,
     )
@@ -247,11 +260,12 @@ def create_app(
         return {
             "status": "ok",
             "app_name": "Ponte",
-            "version": "0.2.0",
+            "version": "0.2.1",
             "vendor": "Ternara Studio",
             "bundle_id": "app.ponte.translator",
             "tts_provider": cfg.tts_provider,
             "tts_warmed": len(tts_cache) > 0,
+            "tts_warming": bool(warmup_state["warming"]),
             "stt_provider": cfg.stt_provider,
             "llm_provider": cfg.llm_provider,
             "llm_model": cfg.llm_model,
@@ -651,6 +665,8 @@ def create_app(
             profile = get_language_profile(language)
             transcriber = stt_holder.get(profile.whisper_lang)
             if transcriber is None:
+                from br_caller.stt.factory import LocalWhisperTranscriber
+
                 stt_cfg = cfg.model_copy(update={"stt_language": profile.whisper_lang})
                 transcriber = LocalWhisperTranscriber(stt_cfg)
                 stt_holder[profile.whisper_lang] = transcriber
@@ -981,6 +997,8 @@ def create_app(
     @app.websocket("/ws")
     @app.websocket("/ws/{call_id}")
     async def twilio_media_stream(websocket: WebSocket, call_id: str | None = None) -> None:
+        from br_caller.pipeline.voice_pipeline import run_twilio_voice_session
+
         await websocket.accept()
         try:
             await run_twilio_voice_session(
