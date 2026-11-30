@@ -1,0 +1,159 @@
+"""Kokoro-82M TTS provider via kokoro-onnx with native Brazilian Portuguese male voice `pm_alex`."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import httpx
+import numpy as np
+from loguru import logger
+
+from br_caller.tts.base import SynthesisResult, TTSProvider, normalize_audio_float32
+
+KOKORO_MODEL_URL = (
+    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
+    "model-files-v1.0/kokoro-v1.0.onnx"
+)
+KOKORO_VOICES_URL = (
+    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
+    "model-files-v1.0/voices-v1.0.bin"
+)
+
+
+def _download_file(url: str, dest: Path) -> Path:
+    """Download a model file atomically via a `.part` temporary file."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists() and dest.stat().st_size > 0:
+        return dest
+
+    tmp_path = dest.with_suffix(dest.suffix + ".part")
+    logger.info(f"Downloading {dest.name} to {dest} ...")
+    with httpx.stream("GET", url, follow_redirects=True, timeout=300.0) as resp:
+        resp.raise_for_status()
+        with tmp_path.open("wb") as fh:
+            for chunk in resp.iter_bytes(chunk_size=1024 * 1024):
+                fh.write(chunk)
+    tmp_path.replace(dest)
+    logger.info(f"Downloaded {dest.name} ({dest.stat().st_size / 1e6:.1f} MB)")
+    return dest
+
+
+class KokoroTTSProvider(TTSProvider):
+    """Ultra-low-latency Kokoro-82M ONNX provider using `espeakng-loader` for `pt-br`."""
+
+    name = "kokoro"
+    sample_rate = 24000
+
+    def __init__(
+        self,
+        *,
+        cache_dir: Path,
+        voice: str = "pm_alex",
+        lang: str = "pt-br",
+        speed: float = 1.0,
+        model_path: Path | None = None,
+        voices_path: Path | None = None,
+    ) -> None:
+        self.cache_dir = cache_dir
+        self.voice = voice
+        self.lang = lang
+        self.speed = speed
+        self.model_path = model_path or (cache_dir / "kokoro-v1.0.onnx")
+        self.voices_path = voices_path or (cache_dir / "voices-v1.0.bin")
+        self.voice_label = f"kokoro:{voice} ({lang})"
+        self._kokoro = None
+        self._lock = threading.Lock()
+
+    def _ensure_loaded(self):
+        if self._kokoro is not None:
+            return self._kokoro
+        with self._lock:
+            if self._kokoro is not None:
+                return self._kokoro
+            _download_file(KOKORO_MODEL_URL, self.model_path)
+            _download_file(KOKORO_VOICES_URL, self.voices_path)
+
+            from kokoro_onnx import Kokoro
+
+            logger.info(
+                f"Loading Kokoro-82M ONNX ({self.model_path.name}, voice={self.voice}, lang={self.lang})"
+            )
+            kokoro = Kokoro(str(self.model_path), str(self.voices_path))
+            available = set(kokoro.get_voices())
+            if self.voice not in available:
+                pt_voices = sorted(v for v in available if v.startswith(("pm_", "pf_")))
+                raise ValueError(
+                    f"Voice {self.voice!r} not found in Kokoro voices. "
+                    f"Available Portuguese voices: {pt_voices}"
+                )
+            self._kokoro = kokoro
+            return self._kokoro
+
+    def warmup(self) -> None:
+        self._ensure_loaded()
+
+    def available_portuguese_voices(self) -> list[str]:
+        kokoro = self._ensure_loaded()
+        return sorted(v for v in kokoro.get_voices() if v.startswith(("pm_", "pf_")))
+
+    def synthesize(self, text: str) -> SynthesisResult:
+        cleaned = text.strip()
+        if not cleaned:
+            return SynthesisResult(
+                audio=np.zeros(0, dtype=np.float32),
+                sample_rate=self.sample_rate,
+                duration_s=0.0,
+                elapsed_s=0.0,
+                rtf=0.0,
+                provider=self.name,
+                voice=self.voice,
+            )
+
+        kokoro = self._ensure_loaded()
+        t0 = time.perf_counter()
+        samples, sr = kokoro.create(
+            cleaned,
+            voice=self.voice,
+            speed=self.speed,
+            lang=self.lang,
+        )
+        elapsed = time.perf_counter() - t0
+        audio = normalize_audio_float32(samples)
+        duration = float(audio.size) / float(sr) if sr > 0 else 0.0
+        rtf = elapsed / duration if duration > 0 else 0.0
+        self.sample_rate = int(sr)
+        return SynthesisResult(
+            audio=audio,
+            sample_rate=int(sr),
+            duration_s=duration,
+            elapsed_s=elapsed,
+            rtf=rtf,
+            provider=self.name,
+            voice=self.voice,
+        )
+
+    async def synthesize_stream(
+        self,
+        text: str,
+        *,
+        chunk_ms: int = 80,
+    ) -> AsyncIterator[tuple[np.ndarray, int]]:
+        """Stream synthesized audio directly from Kokoro ONNX sentence-by-sentence."""
+        cleaned = text.strip()
+        if not cleaned:
+            return
+        kokoro = self._ensure_loaded()
+        stream = kokoro.create_stream(
+            cleaned,
+            voice=self.voice,
+            speed=self.speed,
+            lang=self.lang,
+        )
+        async for samples, sr in stream:
+            audio = normalize_audio_float32(samples)
+            self.sample_rate = int(sr)
+            if audio.size > 0:
+                yield audio, int(sr)

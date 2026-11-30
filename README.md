@@ -1,4 +1,22 @@
-# Ponte
+# Ponte 0.2.0
+
+**Multilingual AI Voice & Call Multitool for macOS (Apple Silicon) — Built by Ternara Studio (`© 2026 Ternara Studio`).**
+
+### What's New in Ponte 0.2.0 (Build 24)
+- **Unified Neumorphic Studio (`EN | PT-BR | ES | RU`, Light & Dark Theme):** Tactile Soft-UI desktop window (`WKWebView` + `AppKit`) with automatic background supervisor for local `Ollama` + `Kokoro-82M` / `Chatterbox Multilingual V3 MLX` voice servers, interactive 4-step onboarding guide, and contextual `?` tooltips.
+- **Live Video Call Co-Pilot (`BlackHole 2ch`):** Real-time partner greeting, natural human speech translation into Meet / Zoom / Telegram / WhatsApp, rolling conversation essence summary, and 3 one-click contextual reply suggestions.
+- **Zero-Shot Personal Voice Cloning (10–15s):** Record 10–15 seconds of your own voice on-device to speak in **your own voice** across Portuguese (`PT-BR`), English (`EN`), Spanish (`ES`), and Russian (`RU`).
+- **Places Search & Autonomous Outbound Phone Agent:** Search clinics, hospitals, and businesses (`OpenStreetMap` + curated directory), assign or voice-dictate call tasks, preview in the free interactive IVR/DTMF simulator, or place real outbound calls via `Pipecat` + `Twilio Media Streams` with full recordings and Russian summaries.
+- **Publisher Passport:** `app.ponte.translator` · `© 2026 Ternara Studio. All rights reserved.` · [MIT License](./LICENSE).
+
+```bash
+# Build Ponte 0.2.0 Studio app + Gatekeeper-safe DMG & ZIP:
+./scripts/make_dmg.sh
+```
+
+---
+
+## Classic Native Translator & Formal `.t27` Core
 
 A live speech translator between Brazilian Portuguese (or English) and Russian for calls in any app: Zoom, Google Meet or Teams in a browser, Telegram, WhatsApp, FaceTime. It runs on the Mac and needs no account or cloud service.
 

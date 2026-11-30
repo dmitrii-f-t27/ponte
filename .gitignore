@@ -6,3 +6,16 @@ fixtures/*.wav
 fixtures/*.aiff
 .claude/
 /Vendor/
+.venv/
+.cache/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+node_modules/
+web/dist/
+calls/
+samples/
+.env
+.env.*
+!.env.example

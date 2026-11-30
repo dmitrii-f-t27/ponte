@@ -23,9 +23,13 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.1.22</string>
+	<string>0.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>23</string>
+	<string>24</string>
+	<key>CFBundleGetInfoString</key>
+	<string>Ponte 0.2.0 — Built by Ternara Studio</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>© 2026 Ternara Studio. All rights reserved.</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>LSMinimumSystemVersion</key>

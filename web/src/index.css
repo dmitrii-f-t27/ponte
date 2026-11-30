@@ -1,0 +1,259 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --neu-bg: #e6e9ef;
+  --neu-header-bg: rgba(230, 233, 239, 0.92);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --neu-bg: #1b1e25;
+  --neu-header-bg: rgba(27, 30, 37, 0.92);
+}
+
+html,
+body {
+  background-color: var(--neu-bg);
+  color: #2b313b;
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+}
+
+[data-theme="dark"] body {
+  color: #eef2f8;
+}
+
+/* Strictly keep all motion driven by spring-text-engine (no CSS transitions or keyframes) */
+*,
+*::before,
+*::after {
+  transition: none !important;
+  animation: none !important;
+}
+
+/* ==========================================================================
+   Light Neumorphism (Default)
+   ========================================================================== */
+
+.neu-surface {
+  background-color: var(--neu-bg);
+}
+
+.neu-header-glass {
+  background-color: var(--neu-header-bg);
+}
+
+.neu-card {
+  background: linear-gradient(145deg, #f0f3f9, #dce1e9);
+  box-shadow:
+    11px 11px 22px rgba(163, 177, 198, 0.62),
+    -11px -11px 22px rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  border-radius: 28px;
+}
+
+.neu-row {
+  background: linear-gradient(145deg, #eff2f8, #dfe4ec);
+  box-shadow:
+    6px 6px 13px rgba(163, 177, 198, 0.52),
+    -6px -6px 13px rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  border-radius: 20px;
+}
+
+.neu-inset {
+  background: #e3e7ee;
+  box-shadow:
+    inset 5px 5px 10px rgba(163, 177, 198, 0.58),
+    inset -5px -5px 10px rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 18px;
+}
+
+.neu-inset-pill {
+  background: #e2e6ed;
+  box-shadow:
+    inset 4px 4px 8px rgba(163, 177, 198, 0.56),
+    inset -4px -4px 8px rgba(255, 255, 255, 0.90);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  border-radius: 9999px;
+}
+
+.neu-btn {
+  background: linear-gradient(145deg, #f2f5fb, #dde2ea);
+  box-shadow:
+    5px 5px 11px rgba(163, 177, 198, 0.56),
+    -5px -5px 11px rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  color: #2b313b;
+}
+
+.neu-btn:hover:not(:disabled) {
+  background: linear-gradient(145deg, #f6f8fd, #e2e7ef);
+}
+
+.neu-btn:active:not(:disabled),
+.neu-pressed {
+  background: #e2e6ed;
+  box-shadow:
+    inset 4px 4px 8px rgba(163, 177, 198, 0.62),
+    inset -4px -4px 8px rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+}
+
+.neu-btn-primary {
+  background: linear-gradient(145deg, #3156e3, #2240ba);
+  box-shadow:
+    6px 6px 14px rgba(37, 70, 200, 0.34),
+    -5px -5px 12px rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #ffffff !important;
+}
+
+.neu-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(145deg, #3a5ff0, #2647c8);
+}
+
+.neu-btn-primary:active:not(:disabled) {
+  background: #213eb4;
+  box-shadow:
+    inset 4px 4px 8px rgba(14, 28, 92, 0.55),
+    inset -3px -3px 7px rgba(82, 118, 255, 0.35);
+}
+
+.neu-btn-danger {
+  background: linear-gradient(145deg, #ef4444, #dc2626);
+  box-shadow:
+    6px 6px 14px rgba(220, 38, 38, 0.30),
+    -5px -5px 12px rgba(255, 255, 255, 0.88);
+  color: #ffffff !important;
+}
+
+/* ==========================================================================
+   Dark Neumorphism ([data-theme="dark"])
+   ========================================================================== */
+
+[data-theme="dark"] .neu-card {
+  background: linear-gradient(145deg, #21252e, #171a21);
+  box-shadow:
+    11px 11px 24px rgba(8, 10, 14, 0.78),
+    -8px -8px 20px rgba(42, 48, 61, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.065);
+}
+
+[data-theme="dark"] .neu-row {
+  background: linear-gradient(145deg, #222630, #181b22);
+  box-shadow:
+    6px 6px 14px rgba(8, 10, 14, 0.72),
+    -5px -5px 12px rgba(42, 48, 61, 0.36);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="dark"] .neu-inset {
+  background: #161920;
+  box-shadow:
+    inset 5px 5px 11px rgba(7, 9, 13, 0.82),
+    inset -4px -4px 9px rgba(40, 46, 58, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.045);
+}
+
+[data-theme="dark"] .neu-inset-pill {
+  background: #15181f;
+  box-shadow:
+    inset 4px 4px 8px rgba(7, 9, 13, 0.82),
+    inset -3px -3px 7px rgba(40, 46, 58, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.045);
+}
+
+[data-theme="dark"] .neu-btn {
+  background: linear-gradient(145deg, #242934, #191c24);
+  box-shadow:
+    5px 5px 11px rgba(8, 10, 14, 0.75),
+    -4px -4px 10px rgba(44, 50, 64, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  color: #e6ecf5;
+}
+
+[data-theme="dark"] .neu-btn:hover:not(:disabled) {
+  background: linear-gradient(145deg, #292f3b, #1d212a);
+}
+
+[data-theme="dark"] .neu-btn:active:not(:disabled),
+[data-theme="dark"] .neu-pressed {
+  background: #15181f;
+  box-shadow:
+    inset 4px 4px 9px rgba(7, 9, 13, 0.85),
+    inset -3px -3px 7px rgba(42, 48, 60, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+[data-theme="dark"] .neu-btn-primary {
+  background: linear-gradient(145deg, #3b63f5, #294ad4);
+  box-shadow:
+    6px 6px 16px rgba(10, 14, 24, 0.75),
+    -3px -3px 10px rgba(68, 102, 242, 0.22);
+  border: 1px solid rgba(130, 160, 255, 0.25);
+  color: #ffffff !important;
+}
+
+[data-theme="dark"] .neu-btn-danger {
+  background: linear-gradient(145deg, #ef4444, #dc2626);
+  box-shadow:
+    6px 6px 16px rgba(10, 12, 18, 0.75),
+    -3px -3px 9px rgba(239, 68, 68, 0.2);
+  color: #ffffff !important;
+}
+
+/* Semantic ink & accent remapping in Dark Neumorphism for crisp WCAG contrast */
+[data-theme="dark"] .text-\[\#222731\],
+[data-theme="dark"] .text-\[\#2B313B\],
+[data-theme="dark"] .text-\[\#1E293B\] {
+  color: #f1f5fb !important;
+}
+
+[data-theme="dark"] .text-\[\#3B4454\],
+[data-theme="dark"] .text-\[\#3D4655\],
+[data-theme="dark"] .text-\[\#475569\],
+[data-theme="dark"] .text-\[\#4E5869\] {
+  color: #cbd5e1 !important;
+}
+
+[data-theme="dark"] .text-\[\#5A6475\],
+[data-theme="dark"] .text-\[\#5B6576\],
+[data-theme="dark"] .text-\[\#646E80\],
+[data-theme="dark"] .text-\[\#64748B\],
+[data-theme="dark"] .text-\[\#697384\],
+[data-theme="dark"] .text-\[\#6C7687\],
+[data-theme="dark"] .text-\[\#737D8C\],
+[data-theme="dark"] .text-\[\#7A8494\],
+[data-theme="dark"] .text-\[\#8C96A6\] {
+  color: #94a3b8 !important;
+}
+
+[data-theme="dark"] .text-\[\#2546C8\] {
+  color: #7c9bff !important;
+}
+
+[data-theme="dark"] .text-\[\#059669\] {
+  color: #34d399 !important;
+}
+
+[data-theme="dark"] .text-\[\#B45309\],
+[data-theme="dark"] .text-\[\#D97706\] {
+  color: #fbbf24 !important;
+}
+
+[data-theme="dark"] .bg-\[\#C5CEDB\] {
+  background-color: #2d3444 !important;
+}
+
+[data-theme="dark"] .border-white\/60 {
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+[data-theme="dark"] select option {
+  background-color: #1b1e25;
+  color: #f1f5fb;
+}
