@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ponte-studio"
-version = "0.3.0"
-description = "Ponte — Multilingual (EN, PT-BR, ES, RU) AI Voice & Call Multitool by Ternara Studio."
+version = "0.4.0"
+description = "Ponte (T · Translator) — Real-Time Call Translator & Technical Interview Co-Pilot by Ternara Studio."
 authors = [
     { name = "Ternara Studio" },
 ]
@@ -43,6 +43,7 @@ dev = [
 ]
 
 [project.scripts]
+ponte = "br_caller.cli:main"
 ponte-studio = "br_caller.cli:main"
 br-caller = "br_caller.cli:main"
 

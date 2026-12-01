@@ -302,60 +302,24 @@ def launch_ponte_app() -> dict[str, Any]:
     return inspect_ponte_and_audio_devices()
 
 
-def play_wav_to_call_channel(wav_path: Path, blackhole_name: str = "BlackHole 2ch") -> bool:
-    """Play synthesized partner-language WAV strictly into BlackHole 2ch (into Google Meet / Zoom).
-
-    Uses native PonteAudio `DeviceAudioPlayer` (`AudioProbe play --device "BlackHole 2ch"`) when available,
-    so your translated voice goes ONLY into the call microphone and never plays in your own headphones.
-    """
-    probe = resolve_audio_probe_binary()
-    if probe is not None and wav_path.is_file():
-        try:
-            res = subprocess.run(
-                [str(probe), "play", "--device", blackhole_name, str(wav_path)],
-                capture_output=True,
-                text=True,
-                timeout=45,
-            )
-            if res.returncode == 0:
-                return True
-            logger.warning(f"AudioProbe play to BlackHole returned {res.returncode}: {res.stderr or res.stdout}")
-        except Exception as exc:
-            logger.warning(f"AudioProbe play to BlackHole failed: {exc}")
-
-    # Fallback via sounddevice with explicit 48000 Hz resampling for CoreAudio BlackHole 2ch
+def _wav_duration_timeout(wav_path: Path, extra_seconds: float = 10.0) -> float:
+    """Compute a bounded playback timeout from the WAV duration so hung devices fail fast."""
     try:
-        import soundfile as sf
+        import wave
 
-        data, sr = sf.read(str(wav_path), dtype="float32")
-        if data.ndim > 1:
-            data = data.mean(axis=1)
-        return play_audio_to_blackhole(data, int(sr))
-    except Exception as exc:
-        logger.warning(f"Fallback BlackHole WAV playback failed: {exc}")
-        return False
+        with wave.open(str(wav_path), "rb") as wf:
+            frames = wf.getnframes()
+            sr = wf.getframerate() or 24000
+            dur = float(frames) / float(sr) if sr > 0 else 5.0
+            return max(10.0, min(180.0, dur + extra_seconds))
+    except Exception:
+        return 30.0
 
 
-def play_audio_to_blackhole(audio: np.ndarray, sample_rate: int) -> bool:
-    """Route mono float32 synthesized speech directly into the BlackHole 2ch virtual mic."""
+def _play_float32_to_blackhole_sounddevice(audio: np.ndarray, sample_rate: int) -> bool:
+    """Pure sounddevice fallback into BlackHole 2ch without ever invoking AudioProbe (no recursion)."""
     if audio.size == 0:
         return False
-    probe = resolve_audio_probe_binary()
-    if probe is not None:
-        try:
-            import soundfile as sf
-
-            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-                tmp_path = Path(tmp.name)
-            try:
-                sf.write(str(tmp_path), audio.astype(np.float32), int(sample_rate), subtype="PCM_16")
-                if play_wav_to_call_channel(tmp_path):
-                    return True
-            finally:
-                tmp_path.unlink(missing_ok=True)
-        except Exception as exc:
-            logger.warning(f"Temp WAV AudioProbe BlackHole route failed: {exc}")
-
     info = inspect_ponte_and_audio_devices()
     bh_idx = info.get("blackhole_output_index")
     target_sr = int(info.get("blackhole_sample_rate") or 48000)
@@ -376,6 +340,66 @@ def play_audio_to_blackhole(audio: np.ndarray, sample_rate: int) -> bool:
         return False
 
 
+def play_wav_to_call_channel(wav_path: Path, blackhole_name: str = "BlackHole 2ch") -> bool:
+    """Play synthesized partner-language WAV strictly into BlackHole 2ch (into Google Meet / Zoom).
+
+    Uses native PonteAudio `DeviceAudioPlayer` (`AudioProbe play --device "BlackHole 2ch"`) when available,
+    so your translated voice goes ONLY into the call microphone and never plays in your own headphones.
+    """
+    probe = resolve_audio_probe_binary()
+    if probe is not None and wav_path.is_file():
+        timeout_s = _wav_duration_timeout(wav_path)
+        try:
+            res = subprocess.run(
+                [str(probe), "play", "--device", blackhole_name, str(wav_path)],
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+            )
+            if res.returncode == 0:
+                return True
+            logger.warning(f"AudioProbe play to BlackHole returned {res.returncode}: {res.stderr or res.stdout}")
+        except subprocess.TimeoutExpired:
+            logger.warning(f"AudioProbe play to BlackHole timed out after {timeout_s:.1f}s — not replaying.")
+            return False
+        except Exception as exc:
+            logger.warning(f"AudioProbe play to BlackHole failed: {exc}")
+
+    # One-way fallback strictly via sounddevice (never calls back into play_wav_to_call_channel)
+    try:
+        import soundfile as sf
+
+        data, sr = sf.read(str(wav_path), dtype="float32")
+        if data.ndim > 1:
+            data = data.mean(axis=1)
+        return _play_float32_to_blackhole_sounddevice(data, int(sr))
+    except Exception as exc:
+        logger.warning(f"Fallback BlackHole WAV playback failed: {exc}")
+        return False
+
+
+def play_audio_to_blackhole(audio: np.ndarray, sample_rate: int) -> bool:
+    """Route mono float32 synthesized speech directly into the BlackHole 2ch virtual mic."""
+    if audio.size == 0:
+        return False
+    probe = resolve_audio_probe_binary()
+    if probe is not None:
+        try:
+            import soundfile as sf
+
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
+                tmp_path = Path(tmp.name)
+            try:
+                sf.write(str(tmp_path), audio.astype(np.float32), int(sample_rate), subtype="PCM_16")
+                return play_wav_to_call_channel(tmp_path)
+            finally:
+                tmp_path.unlink(missing_ok=True)
+        except Exception as exc:
+            logger.warning(f"Temp WAV AudioProbe BlackHole route failed: {exc}")
+
+    return _play_float32_to_blackhole_sounddevice(audio, sample_rate)
+
+
 def play_wav_to_personal_output(wav_path: Path, listen_device: str | None = None) -> tuple[bool, str]:
     """Play translated native-language WAV ONLY into the user's headphones/speakers — NEVER into BlackHole!"""
     info = inspect_ponte_and_audio_devices()
@@ -388,16 +412,20 @@ def play_wav_to_personal_output(wav_path: Path, listen_device: str | None = None
 
     probe = resolve_audio_probe_binary()
     if probe is not None and wav_path.is_file():
+        timeout_s = _wav_duration_timeout(wav_path)
         try:
             res = subprocess.run(
                 [str(probe), "play", "--device", chosen, str(wav_path)],
                 capture_output=True,
                 text=True,
-                timeout=45,
+                timeout=timeout_s,
             )
             if res.returncode == 0:
                 return True, chosen
             logger.warning(f"AudioProbe personal output play failed ({chosen}): {res.stderr or res.stdout}")
+        except subprocess.TimeoutExpired:
+            logger.warning(f"AudioProbe personal output timed out after {timeout_s:.1f}s ({chosen})")
+            return False, chosen
         except Exception as exc:
             logger.warning(f"AudioProbe personal output exception ({chosen}): {exc}")
 
@@ -467,11 +495,16 @@ class PonteCopilotSession:
     """Rolling state of a live video/audio call with Ponte Co-Pilot."""
 
     session_id: str
-    partner_lang: str = "PT-BR"
+    partner_lang: str = "EN"
     my_lang: str = "RU"
+    interview_mode: bool = False
+    interview_focus: str = "asic_fpga"
     turns: list[dict[str, Any]] = field(default_factory=list)
     essence_bullets: list[str] = field(default_factory=list)
     suggested_replies: list[dict[str, str]] = field(default_factory=list)
+    camera_cue_partner: str = ""
+    camera_cue_native: str = ""
+    latest_copilot_card: dict[str, Any] | None = None
 
 
 class PonteLiveCallMonitor:
@@ -483,12 +516,14 @@ class PonteLiveCallMonitor:
         self.source_bundle_id: str = "system"
         self.source_label: str = "Весь звук Мака (Google Meet / Zoom)"
         self.my_lang: str = "RU"
-        self.partner_lang: str = "PT-BR"
+        self.partner_lang: str = "EN"
         self.tts_provider: str = "kokoro"
         self.listen_device: str | None = None
         self.speak_incoming: bool = True
         self.mute_original: bool = False
-        self.chunk_seconds: float = 3.8
+        self.interview_mode: bool = False
+        self.interview_focus: str = "asic_fpga"
+        self.chunk_seconds: float = 2.6
         self.last_rms: float = 0.0
         self.last_peak: float = 0.0
         self.last_error: str | None = None
@@ -517,6 +552,9 @@ class PonteLiveCallMonitor:
             "listen_device": self.listen_device,
             "speak_incoming": self.speak_incoming,
             "mute_original": self.mute_original,
+            "interview_mode": self.interview_mode,
+            "interview_focus": self.interview_focus,
+            "chunk_seconds": round(self.chunk_seconds, 2),
             "last_rms": round(self.last_rms, 5),
             "last_peak": round(self.last_peak, 5),
             "last_error": self.last_error,
@@ -548,6 +586,9 @@ class PonteLiveCallMonitor:
         listen_device: str | None,
         speak_incoming: bool,
         mute_original: bool,
+        interview_mode: bool = False,
+        interview_focus: str = "asic_fpga",
+        chunk_seconds: float = 2.6,
         on_captured_wav: Callable[[Path], Awaitable[bool]],
     ) -> dict[str, Any]:
         await self.stop()
@@ -565,6 +606,9 @@ class PonteLiveCallMonitor:
         self.listen_device = listen_device
         self.speak_incoming = speak_incoming
         self.mute_original = mute_original
+        self.interview_mode = interview_mode
+        self.interview_focus = interview_focus or "asic_fpga"
+        self.chunk_seconds = max(1.8, min(6.0, float(chunk_seconds)))
         self.last_error = None
         self.silence_warning = False
         self.chunks_captured = 0
@@ -591,6 +635,8 @@ class PonteLiveCallMonitor:
             wav_queue: asyncio.Queue[Path] = asyncio.Queue(maxsize=8)
             worker_task = asyncio.create_task(_worker(wav_queue))
             zero_Digital_streak = 0
+            active_proc: asyncio.subprocess.Process | None = None
+            active_wav: Path | None = None
             try:
                 while self.running:
                     try:
@@ -600,6 +646,7 @@ class PonteLiveCallMonitor:
 
                         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
                             wav_path = Path(tmp.name)
+                        active_wav = wav_path
 
                         cmd = [str(probe), "tap"]
                         if self.source_bundle_id and self.source_bundle_id != "system":
@@ -615,6 +662,7 @@ class PonteLiveCallMonitor:
                             stdout=asyncio.subprocess.PIPE,
                             stderr=asyncio.subprocess.PIPE,
                         )
+                        active_proc = proc
                         try:
                             stdout_b, _ = await asyncio.wait_for(
                                 proc.communicate(),
@@ -623,7 +671,10 @@ class PonteLiveCallMonitor:
                         except asyncio.TimeoutError:
                             proc.kill()
                             wav_path.unlink(missing_ok=True)
+                            active_proc = None
+                            active_wav = None
                             continue
+                        active_proc = None
 
                         out_text = (stdout_b or b"").decode("utf-8", errors="ignore")
                         if "NOTE: every sample is exactly 0" in out_text:
@@ -649,12 +700,24 @@ class PonteLiveCallMonitor:
                             and time.monotonic() >= self.outgoing_busy_until
                             and not wav_queue.full()
                         ):
+                            active_wav = None
                             await wav_queue.put(wav_path)
                         else:
                             wav_path.unlink(missing_ok=True)
+                            active_wav = None
                     except asyncio.CancelledError:
+                        if active_proc is not None and active_proc.returncode is None:
+                            try:
+                                active_proc.kill()
+                            except Exception:
+                                pass
+                        if active_wav is not None:
+                            active_wav.unlink(missing_ok=True)
                         break
                     except Exception as exc:
+                        if active_wav is not None:
+                            active_wav.unlink(missing_ok=True)
+                            active_wav = None
                         self.last_error = str(exc)
                         logger.warning(f"Live call tap iteration error: {exc}")
                         await asyncio.sleep(1.0)
@@ -725,24 +788,37 @@ async def translate_incoming_and_suggest_replies(
     partner_lang: str,
     my_lang: str,
     history: list[dict[str, Any]],
+    interview_mode: bool = False,
+    interview_focus: str = "asic_fpga",
 ) -> dict[str, Any]:
-    """Translate partner's speech into user's native language, update call essence, and suggest 3 replies."""
+    """Translate partner's speech into user's native language, generate eye-level camera cue, and suggest 3 replies."""
     partner_prof = get_language_profile(partner_lang)
     my_prof = get_language_profile(my_lang)
     recent = "\n".join(f"{t['role']}: {t['text']}" for t in history[-8:])
 
-    sys_prompt = f"""Вы — интеллектуальный переводчик и суфлёр звонка Ponte.
-Собеседник в звонке говорит на языке {partner_prof.native_name} ({partner_prof.code}), а родной язык пользователя — {my_prof.native_name} ({my_prof.code}).
+    interview_addon = ""
+    if interview_mode:
+        interview_addon = (
+            f"\nРЕЖИМ СОБЕСЕДОВАНИЯ АКТИВЕН (профиль кандидата: {interview_focus}). "
+            f"Если собеседник задаёт технический вопрос (по коду, архитектуре, ASIC/FPGA, опыту), "
+            f"в поле \"essence_bullets\" дайте 2–3 точных экспертных тезиса/шпаргалки для ответа, "
+            f"а в \"camera_cue_partner\" сформулируйте сильный профессиональный ответ от первого лица на {partner_prof.native_name}."
+        )
+
+    sys_prompt = f"""Вы — интеллектуальный синхронный переводчик и суфлёр звонка Ponte (слот T · Translator).
+Собеседник в звонке говорит на языке {partner_prof.native_name} ({partner_prof.code}), а родной язык пользователя — {my_prof.native_name} ({my_prof.code}).{interview_addon}
 
 Верните ТОЛЬКО валидный JSON строго по схеме:
 {{
   "translation": "Естественный живой перевод последней фразы собеседника на родной язык пользователя ({my_prof.native_name})",
+  "camera_cue_partner": "Лучший готовый ответ от первого лица сразу на языке собеседника ({partner_prof.native_name}, 1–2 предложения) для чтения с суфлёра под веб-камерой",
+  "camera_cue_native": "Перевод этого ответа (camera_cue_partner) на {my_prof.native_name}",
   "essence_bullets": [
-    "2–4 коротких тезиса на {my_prof.native_name}: суть разговора на текущий момент (цены, даты, договорённости, вопросы)"
+    "2–3 коротких тезиса или технических подсказки на {my_prof.native_name}"
   ],
   "suggestions": [
     {{
-      "label": "Подтвердить предложение",
+      "label": "Подтвердить / Ответить по сути",
       "my_text": "Естественный полный ответ от первого лица на {my_prof.native_name}"
     }},
     {{
@@ -750,12 +826,12 @@ async def translate_incoming_and_suggest_replies(
       "my_text": "Естественный уточняющий вопрос от первого лица на {my_prof.native_name}"
     }},
     {{
-      "label": "Предложить альтернативу",
-      "my_text": "Вежливый альтернативный ответ от первого лица на {my_prof.native_name}"
+      "label": "Предложить следующий шаг",
+      "my_text": "Вежливый конструктивный ответ от первого лица на {my_prof.native_name}"
     }}
   ]
 }}
-Поле "label" должно описывать смысл конкретного ответа (2–4 слова, НЕ пишите слова «вариант ответа»). Никогда не используйте китайские иероглифы; все поля JSON пишите строго на {my_prof.native_name}."""
+Поле "label" должно описывать смысл конкретного ответа (2–4 слова, НЕ пишите слова «вариант ответа»). Никогда не используйте китайские иероглифы."""
 
     payload = (
         (f"Предыдущий контекст звонка:\n{recent}\n\n" if recent else "")
@@ -769,37 +845,49 @@ async def translate_incoming_and_suggest_replies(
                 {"role": "system", "content": sys_prompt},
                 {"role": "user", "content": payload},
             ],
-            temperature=0.25,
-            max_tokens=450,
+            temperature=0.22,
+            max_tokens=520,
             json_mode=True,
         )
         parsed = _extract_json_dict(res.text)
+        suggestions = [
+            {
+                "label": (
+                    str(s.get("my_text") or "Ответить")[:36]
+                    if "вариант ответа" in str(s.get("label") or "").lower()
+                    else str(s.get("label") or s.get("my_text") or "Ответить")
+                ),
+                "my_text": str(s.get("my_text") or s.get("label") or ""),
+            }
+            for s in (parsed.get("suggestions") or [])[:3]
+            if isinstance(s, dict)
+        ]
+        cue_native = str(parsed.get("camera_cue_native") or (suggestions[0]["my_text"] if suggestions else ""))
+        raw_bullets = parsed.get("essence_bullets")
+        bullets = (
+            [str(x) for x in raw_bullets if str(x).strip()][:5]
+            if isinstance(raw_bullets, list)
+            else ([str(raw_bullets)] if raw_bullets else [])
+        )
         return {
+            "degraded": False,
+            "llm_error": None,
             "translation": str(parsed.get("translation") or partner_text),
-            "essence_bullets": [str(x) for x in (parsed.get("essence_bullets") or [])][:5],
-            "suggestions": [
-                {
-                    "label": (
-                        str(s.get("my_text") or "Ответить")[:36]
-                        if "вариант ответа" in str(s.get("label") or "").lower()
-                        else str(s.get("label") or s.get("my_text") or "Ответить")
-                    ),
-                    "my_text": str(s.get("my_text") or s.get("label") or ""),
-                }
-                for s in (parsed.get("suggestions") or [])[:3]
-                if isinstance(s, dict)
-            ],
+            "camera_cue_partner": str(parsed.get("camera_cue_partner") or ""),
+            "camera_cue_native": cue_native,
+            "essence_bullets": bullets,
+            "suggestions": suggestions,
         }
     except Exception as exc:
-        logger.warning(f"Co-pilot JSON parse fallback: {exc}")
+        logger.warning(f"Co-pilot LLM unavailable or invalid JSON: {exc}")
         return {
-            "translation": partner_text,
-            "essence_bullets": [f"Собеседник сказал: {partner_text[:120]}"],
-            "suggestions": [
-                {"label": "Подтвердить, всё понятно", "my_text": "Да, отлично, всё понятно, спасибо!"},
-                {"label": "Уточнить детали и время", "my_text": "Подскажите, пожалуйста, детали и удобное время."},
-                {"label": "Предложить следующий шаг", "my_text": "Давайте зафиксируем это и перейдём к следующему вопросу."},
-            ],
+            "degraded": True,
+            "llm_error": f"LLM-модель недоступна ({exc})",
+            "translation": f"[{partner_prof.code}] {partner_text}",
+            "camera_cue_partner": "",
+            "camera_cue_native": "",
+            "essence_bullets": [],
+            "suggestions": [],
         }
 
 

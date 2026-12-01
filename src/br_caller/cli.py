@@ -309,6 +309,11 @@ def serve(
 def ui_cmd(
     host: str = typer.Option("127.0.0.1", "--host", help="Bind host for the local web app."),
     port: int = typer.Option(8765, "--port", help="Bind port for the local web app."),
+    persona: str = typer.Option(
+        "ponte",
+        "--persona",
+        help="Single-purpose app persona: 'ponte' (Translator & Interview Co-Pilot) or 'brcaller' (Outbound Phone Caller).",
+    ),
     open_browser: bool = typer.Option(
         True,
         "--open/--no-open",
@@ -320,21 +325,28 @@ def ui_cmd(
         help="Skip TTS model warmup on startup.",
     ),
 ) -> None:
-    """Launch the multilingual (EN, PT-BR, ES, RU) Web Application & API server."""
+    """Launch Ponte (Translator) or BR-Caller (Outbound Phone Agent) as a dedicated single-purpose app."""
     import threading
     import webbrowser
 
     import uvicorn
 
-    settings = Settings()
+    chosen_persona = "brcaller" if persona.strip().lower() == "brcaller" else "ponte"
+    settings = Settings(app_persona=chosen_persona)
     settings.ensure_local_caches()
     from br_caller.server import create_app
 
-    url = f"http://{host}:{port}"
+    suffix = "/?app=brcaller" if chosen_persona == "brcaller" else "/"
+    url = f"http://{host}:{port}{suffix}"
+    title_str = (
+        "BR-Caller — Outbound AI Phone Agent"
+        if chosen_persona == "brcaller"
+        else "Ponte (T · Translator) — Live Call & Interview Co-Pilot"
+    )
     fastapi_app = create_app(settings, warmup_tts=not no_warmup)
     console.print(
         Panel.fit(
-            f"[bold green]br-caller Web Studio (EN · PT-BR · ES · RU)[/bold green]\n"
+            f"[bold green]{title_str}[/bold green]\n"
             f"URL: [bold underline]{url}[/bold underline]\n"
             f"TTS: {settings.tts_provider} | LLM: {settings.llm_provider}/{settings.llm_model}",
             border_style="cyan",

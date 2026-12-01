@@ -95,8 +95,14 @@ class KokoroTTSProvider(TTSProvider):
             self._kokoro = kokoro
             return self._kokoro
 
-    def _synthesize_macos_russian(self, cleaned: str) -> SynthesisResult | None:
-        """Use native macOS Russian voice (Yuri / Milena, as in original Ponte) when Kokoro lang='ru'."""
+    _cached_macos_ru_voice: str | None = None
+    _macos_ru_voice_checked: bool = False
+
+    @classmethod
+    def _resolve_macos_russian_voice(cls) -> str | None:
+        if cls._macos_ru_voice_checked:
+            return cls._cached_macos_ru_voice
+        cls._macos_ru_voice_checked = True
         say_bin = Path("/usr/bin/say")
         if not say_bin.is_file():
             return None
@@ -107,18 +113,40 @@ class KokoroTTSProvider(TTSProvider):
                 text=True,
                 timeout=3,
             ).stdout
-            ru_voice = "Yuri" if "Yuri" in voices_out else ("Milena" if "Milena" in voices_out else None)
-            if not ru_voice:
-                return None
+            # Prefer Premium / Enhanced neural macOS voices when installed before compact voices
+            candidates = (
+                "Yuri (Premium)",
+                "Milena (Premium)",
+                "Katya (Premium)",
+                "Yuri (Enhanced)",
+                "Milena (Enhanced)",
+                "Katya (Enhanced)",
+                "Yuri",
+                "Katya",
+                "Milena",
+            )
+            for cand in candidates:
+                if cand in voices_out:
+                    cls._cached_macos_ru_voice = cand
+                    return cand
+        except Exception as exc:
+            logger.warning(f"macOS Russian voice probe failed: {exc}")
+        return None
 
+    def _synthesize_macos_russian(self, cleaned: str) -> SynthesisResult | None:
+        """Use cached native macOS Russian voice (Enhanced/Premium preferred) when Kokoro lang='ru'."""
+        ru_voice = self._resolve_macos_russian_voice()
+        if not ru_voice:
+            return None
+        try:
             t0 = time.perf_counter()
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
                 wav_path = Path(tmp.name)
             try:
-                rate_wpm = str(max(130, min(260, int(185 * self.speed))))
+                rate_wpm = str(max(135, min(260, int(192 * self.speed))))
                 subprocess.run(
                     [
-                        str(say_bin),
+                        "/usr/bin/say",
                         "-v",
                         ru_voice,
                         "-r",

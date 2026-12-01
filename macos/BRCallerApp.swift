@@ -4,8 +4,19 @@ import Darwin
 import Foundation
 import WebKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate {
+#if BRCALLER_STANDALONE
+private let IS_BRCALLER = true
+private let APP_TITLE = "BR-Caller"
+private let APP_VERSION = "0.4.0"
+#else
+private let IS_BRCALLER = false
+private let APP_TITLE = "Ponte"
+private let APP_VERSION = "0.4.0"
+#endif
+
+final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     private var window: NSWindow!
+    private var glassView: NSVisualEffectView!
     private var webView: WKWebView!
     private var spinner: NSProgressIndicator!
     private var statusLabel: NSTextField!
@@ -13,15 +24,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     private var openLogButton: NSButton!
     private var backendProcess: Process?
     private var spawnedBackendByUs = false
-    private var activePort: Int = 8765
+    private var activePort: Int = IS_BRCALLER ? 8775 : 8765
     private var lastLogPath: String = ""
+    private var pidFilePath: String = ""
+    private var isPinnedFloating: Bool = !IS_BRCALLER
+    private var pinMenuItem: NSMenuItem?
 
     private var serverURL: URL {
-        URL(string: "http://127.0.0.1:\(activePort)")!
-    }
-
-    private var healthURL: URL {
-        URL(string: "http://127.0.0.1:\(activePort)/health")!
+        let suffix = IS_BRCALLER ? "/?app=brcaller" : "/"
+        return URL(string: "http://127.0.0.1:\(activePort)\(suffix)")!
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -38,37 +49,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         if spawnedBackendByUs, let proc = backendProcess, proc.isRunning {
             proc.terminate()
         }
+        if !pidFilePath.isEmpty {
+            try? FileManager.default.removeItem(atPath: pidFilePath)
+        }
     }
 
-    // MARK: - Native Menu Bar (enables Cmd+C / Cmd+V / Cmd+A / Cmd+Z / Cmd+R / Cmd+Q)
+    // MARK: - Native Menu Bar (Cmd+C/V/A/Z/R/Q + Camera HUD Window Modes Cmd+1/2/3/P)
 
     private func setupMainMenu() {
         let mainMenu = NSMenu()
 
-        // App menu
         let appMenuItem = NSMenuItem()
         mainMenu.addItem(appMenuItem)
         let appMenu = NSMenu()
         appMenu.addItem(
-            withTitle: "О программе Ponte",
+            withTitle: "О программе \(APP_TITLE)",
             action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: ""
         )
         appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(
-            withTitle: "Скрыть Ponte",
+            withTitle: "Скрыть \(APP_TITLE)",
             action: #selector(NSApplication.hide(_:)),
             keyEquivalent: "h"
         )
         appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(
-            withTitle: "Выйти из Ponte",
+            withTitle: "Выйти из \(APP_TITLE)",
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )
         appMenuItem.submenu = appMenu
 
-        // Edit menu (essential for WKWebView clipboard & text editing shortcuts)
         let editMenuItem = NSMenuItem()
         mainMenu.addItem(editMenuItem)
         let editMenu = NSMenu(title: "Правка")
@@ -81,14 +93,56 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         editMenu.addItem(withTitle: "Выбрать всё", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editMenuItem.submenu = editMenu
 
-        // View menu
         let viewMenuItem = NSMenuItem()
         mainMenu.addItem(viewMenuItem)
         let viewMenu = NSMenu(title: "Вид")
-        viewMenu.addItem(withTitle: "Обновить страницу", action: #selector(reloadWebView), keyEquivalent: "r")
+        if !IS_BRCALLER {
+            viewMenu.addItem(
+                withTitle: "Мини-плеер у камеры (Hermes)",
+                action: #selector(menuSetMiniMode),
+                keyEquivalent: "1"
+            )
+            viewMenu.addItem(
+                withTitle: "Триптих у камеры (3 колонки)",
+                action: #selector(menuSetTriptychMode),
+                keyEquivalent: "2"
+            )
+            viewMenu.addItem(
+                withTitle: "Полное окно (Собеседование и Код)",
+                action: #selector(menuSetExpandedMode),
+                keyEquivalent: "3"
+            )
+            viewMenu.addItem(NSMenuItem.separator())
+            let pinItem = NSMenuItem(
+                title: "Поверх всех окон (У веб-камеры)",
+                action: #selector(menuTogglePin),
+                keyEquivalent: "p"
+            )
+            pinItem.state = isPinnedFloating ? NSControl.StateValue.on : NSControl.StateValue.off
+            self.pinMenuItem = pinItem
+            viewMenu.addItem(pinItem)
+            viewMenu.addItem(NSMenuItem.separator())
+        }
+        viewMenu.addItem(withTitle: "Обновить интерфейс", action: #selector(reloadWebView), keyEquivalent: "r")
         viewMenuItem.submenu = viewMenu
 
         NSApp.mainMenu = mainMenu
+    }
+
+    @objc private func menuSetMiniMode() {
+        applyWindowLayout(mode: "mini", notifyJS: true)
+    }
+
+    @objc private func menuSetTriptychMode() {
+        applyWindowLayout(mode: "triptych", notifyJS: true)
+    }
+
+    @objc private func menuSetExpandedMode() {
+        applyWindowLayout(mode: "expanded", notifyJS: true)
+    }
+
+    @objc private func menuTogglePin() {
+        setFloatingPinned(!isPinnedFloating, notifyJS: true)
     }
 
     @objc private func reloadWebView() {
@@ -100,7 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         openLogButton.isHidden = true
         spinner.isHidden = false
         spinner.startAnimation(nil)
-        statusLabel.stringValue = "Повторный запуск голосового движка Ponte…"
+        statusLabel.stringValue = "Повторный запуск движка \(APP_TITLE)…"
         startServicesAndLoadUI()
     }
 
@@ -109,30 +163,155 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         NSWorkspace.shared.open(URL(fileURLWithPath: lastLogPath))
     }
 
-    // MARK: - Neumorphic Native Window + WKWebView
+    // MARK: - Liquid Glass Camera HUD Window + WKWebView Bridge
+
+    private func topCameraFrame(width: CGFloat, height: CGFloat) -> NSRect {
+        let screen = window?.screen ?? NSScreen.main ?? NSScreen.screens.first
+        guard let visible = screen?.visibleFrame else {
+            return NSRect(x: 160, y: 420, width: width, height: height)
+        }
+        let clampedW = min(width, visible.width - 20)
+        let clampedH = min(height, visible.height - 20)
+        let x = round(visible.midX - clampedW / 2.0)
+        let y = round(visible.maxY - clampedH - 6.0)
+        return NSRect(x: x, y: y, width: clampedW, height: clampedH)
+    }
+
+    private func applyWindowLayout(mode: String, notifyJS: Bool = false) {
+        guard !IS_BRCALLER, window != nil else { return }
+        let targetFrame: NSRect
+        switch mode {
+        case "mini":
+            window.minSize = NSSize(width: 560, height: 136)
+            targetFrame = topCameraFrame(width: 780, height: 148)
+        case "expanded":
+            window.minSize = NSSize(width: 900, height: 540)
+            targetFrame = topCameraFrame(width: 1220, height: 760)
+        default:
+            window.minSize = NSSize(width: 880, height: 380)
+            targetFrame = topCameraFrame(width: 1180, height: 520)
+        }
+        window.setFrame(targetFrame, display: true, animate: true)
+        if notifyJS {
+            let js = "window.dispatchEvent(new CustomEvent('ponte-native-layout', { detail: { mode: '\(mode)' } }));"
+            webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    private func setFloatingPinned(_ pinned: Bool, notifyJS: Bool = false) {
+        isPinnedFloating = pinned
+        window?.level = pinned ? .floating : .normal
+        pinMenuItem?.state = pinned ? .on : .off
+        if notifyJS {
+            let flag = pinned ? "true" : "false"
+            let js = "window.dispatchEvent(new CustomEvent('ponte-native-pin', { detail: { pinned: \(flag) } }));"
+            webView?.evaluateJavaScript(js, completionHandler: nil)
+        }
+    }
+
+    private func setNativeGlassTheme(_ theme: String) {
+        guard glassView != nil else { return }
+        if theme == "light" {
+            window.appearance = NSAppearance(named: .aqua)
+            glassView.appearance = NSAppearance(named: .aqua)
+            glassView.material = .popover
+        } else {
+            window.appearance = NSAppearance(named: .darkAqua)
+            glassView.appearance = NSAppearance(named: .darkAqua)
+            glassView.material = .hudWindow
+        }
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.name == "ponteWindow",
+              let body = message.body as? [String: Any],
+              let action = body["action"] as? String
+        else { return }
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            switch action {
+            case "setLayout":
+                if let mode = body["mode"] as? String {
+                    self.applyWindowLayout(mode: mode, notifyJS: false)
+                }
+            case "setPinned":
+                if let pinned = body["pinned"] as? Bool {
+                    self.setFloatingPinned(pinned, notifyJS: false)
+                }
+            case "snapToCamera":
+                let cur = self.window.frame
+                let snapped = self.topCameraFrame(width: cur.width, height: cur.height)
+                self.window.setFrame(snapped, display: true, animate: true)
+            case "setTheme":
+                if let theme = body["theme"] as? String {
+                    self.setNativeGlassTheme(theme)
+                }
+            case "startDrag":
+                if (NSEvent.pressedMouseButtons & 1) != 0,
+                   let ev = NSApp.currentEvent,
+                   ev.type == .leftMouseDown || ev.type == .leftMouseDragged
+                {
+                    self.window.performDrag(with: ev)
+                }
+            default:
+                break
+            }
+        }
+    }
 
     private func setupWindow() {
-        let porcelain = NSColor(calibratedRed: 230 / 255.0, green: 233 / 255.0, blue: 239 / 255.0, alpha: 1.0)
+        if IS_BRCALLER {
+            let porcelain = NSColor(calibratedRed: 230 / 255.0, green: 233 / 255.0, blue: 239 / 255.0, alpha: 1.0)
+            window = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 1240, height: 840),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.minSize = NSSize(width: 900, height: 620)
+            window.isReleasedWhenClosed = false
+            window.title = "BR-Caller \(APP_VERSION) — Ternara Studio"
+            window.backgroundColor = porcelain
+            window.center()
+        } else {
+            let initialRect = topCameraFrame(width: 1180, height: 520)
+            window = NSWindow(
+                contentRect: initialRect,
+                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                backing: .buffered,
+                defer: false
+            )
+            window.minSize = NSSize(width: 880, height: 380)
+            window.isReleasedWhenClosed = false
+            window.title = "Ponte \(APP_VERSION) — T · Translator"
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.hasShadow = true
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.level = .floating
+            window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            window.setFrame(initialRect, display: true)
+        }
 
-        window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.minSize = NSSize(width: 920, height: 640)
-        window.title = "Ponte 0.3.0 — Ternara Studio (EN · PT-BR · ES · RU)"
-        window.backgroundColor = porcelain
-        window.center()
+        glassView = NSVisualEffectView(frame: window.contentView!.bounds)
+        glassView.autoresizingMask = [.width, .height]
+        glassView.blendingMode = .behindWindow
+        glassView.state = .active
+        glassView.material = IS_BRCALLER ? .windowBackground : .hudWindow
+        if !IS_BRCALLER {
+            glassView.appearance = NSAppearance(named: .darkAqua)
+        }
 
-        let container = NSView(frame: window.contentView!.bounds)
-        container.autoresizingMask = [.width, .height]
-        container.wantsLayer = true
-        container.layer?.backgroundColor = porcelain.cgColor
+        let userController = WKUserContentController()
+        userController.add(self, name: "ponteWindow")
 
         let cfg = WKWebViewConfiguration()
+        cfg.userContentController = userController
         cfg.mediaTypesRequiringUserActionForPlayback = []
-        webView = WKWebView(frame: container.bounds, configuration: cfg)
+        webView = WKWebView(frame: glassView.bounds, configuration: cfg)
         webView.autoresizingMask = [.width, .height]
         webView.uiDelegate = self
         webView.navigationDelegate = self
@@ -145,12 +324,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         spinner.translatesAutoresizingMaskIntoConstraints = false
         spinner.startAnimation(nil)
 
-        statusLabel = NSTextField(wrappingLabelWithString: "Запуск голосового движка Ponte…")
-        statusLabel.font = NSFont.systemFont(ofSize: 14, weight: .medium)
-        statusLabel.textColor = NSColor(calibratedRed: 43 / 255.0, green: 49 / 255.0, blue: 59 / 255.0, alpha: 1.0)
+        statusLabel = NSTextField(wrappingLabelWithString: "Запуск голосового движка \(APP_TITLE)…")
+        statusLabel.font = NSFont.systemFont(ofSize: 13.5, weight: .medium)
+        statusLabel.textColor = IS_BRCALLER
+            ? NSColor(calibratedRed: 43 / 255.0, green: 49 / 255.0, blue: 59 / 255.0, alpha: 1.0)
+            : NSColor(calibratedWhite: 0.92, alpha: 0.92)
         statusLabel.alignment = .center
-        statusLabel.maximumNumberOfLines = 12
-        statusLabel.preferredMaxLayoutWidth = 680
+        statusLabel.maximumNumberOfLines = 10
+        statusLabel.preferredMaxLayoutWidth = 640
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
 
         retryButton = NSButton(title: "Повторить запуск", target: self, action: #selector(handleRetryClicked))
@@ -171,18 +352,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let stack = NSStackView(views: [spinner, statusLabel, btnRow])
         stack.orientation = .vertical
         stack.alignment = .centerX
-        stack.spacing = 14
+        stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
 
-        container.addSubview(stack)
-        container.addSubview(webView)
+        glassView.addSubview(stack)
+        glassView.addSubview(webView)
         NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 680),
+            stack.centerXAnchor.constraint(equalTo: glassView.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: glassView.centerYAnchor),
+            statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 640),
         ])
 
-        window.contentView = container
+        window.contentView = glassView
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -204,7 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         return ok
     }
 
-    private func checkPonteHealth(port: Int, requireCurrentVersion: Bool = false) -> Bool {
+    private func checkBackendHealth(port: Int, requireCurrentVersion: Bool = false) -> Bool {
         guard let url = URL(string: "http://127.0.0.1:\(port)/health") else { return false }
         var req = URLRequest(url: url, timeoutInterval: 1.2)
         req.httpMethod = "GET"
@@ -215,9 +396,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                (200 ..< 300).contains(http.statusCode),
                let data = data,
                let text = String(data: data, encoding: .utf8),
-               text.contains("\"Ponte\"")
+               text.contains("\"status\":\"ok\"")
             {
-                if !requireCurrentVersion || text.contains("\"0.3.0\"") {
+                if !requireCurrentVersion || text.contains("\"\(APP_VERSION)\"") {
                     matched = true
                 }
             }
@@ -250,12 +431,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     private func pickAvailablePort() -> Int {
-        for candidate in 8765 ... 8785 {
+        let range = IS_BRCALLER ? (8775 ... 8795) : (8765 ... 8784)
+        for candidate in range {
             if isTCPPortFree(candidate) {
                 return candidate
             }
         }
-        return 8765
+        return IS_BRCALLER ? 8775 : 8765
     }
 
     private func readTail(of path: String, maxLines: Int = 6) -> String {
@@ -268,30 +450,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     private func resolveWorkspaceRoot() -> String {
-        let primary = "/Volumes/SSDD/PROGS/br-caller"
-        if FileManager.default.fileExists(atPath: primary + "/.venv/bin/python") {
-            return primary
+        let fm = FileManager.default
+        if let custom = ProcessInfo.processInfo.environment["PONTE_WORKSPACE_ROOT"],
+           !custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            return custom
         }
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("Ponte", isDirectory: true)
-        return appSupport.path
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        if IS_BRCALLER {
+            return base.appendingPathComponent("BRCaller", isDirectory: true).path
+        }
+        let legacyPonte = base.appendingPathComponent("Ponte", isDirectory: true).path
+        if fm.fileExists(atPath: legacyPonte + "/.venv/bin/python"),
+           !fm.fileExists(atPath: legacyPonte + "/PonteCamera")
+        {
+            return legacyPonte
+        }
+        return base.appendingPathComponent("PonteTranslator", isDirectory: true).path
     }
 
     private func cleanupStaleStandaloneProcesses(at root: String) {
-        for pattern in ["br-caller ui", "-m br_caller ui", "Application Support/Ponte/.venv"] {
+        let personaKey = IS_BRCALLER ? "brcaller" : "ponte"
+        let pidFile = root + "/.cache/logs/\(personaKey)_app.pid"
+        self.pidFilePath = pidFile
+        if let rawPid = try? String(contentsOfFile: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines),
+           let oldPid = Int32(rawPid),
+           oldPid > 1
+        {
+            // Verify PID still belongs to our python br_caller process before signalling
+            let psProc = Process()
+            psProc.executableURL = URL(fileURLWithPath: "/bin/ps")
+            psProc.arguments = ["-p", "\(oldPid)", "-o", "command="]
+            let pipe = Pipe()
+            psProc.standardOutput = pipe
+            try? psProc.run()
+            psProc.waitUntilExit()
+            let cmdStr = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            if cmdStr.contains("br_caller") {
+                Darwin.kill(oldPid, SIGTERM)
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+            try? FileManager.default.removeItem(atPath: pidFile)
+        }
+
+        let patterns = IS_BRCALLER
+            ? ["Application Support/BRCaller/.venv"]
+            : ["Application Support/PonteTranslator/.venv", "Application Support/Ponte/.venv"]
+        for pat in patterns {
             let killProc = Process()
             killProc.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
-            killProc.arguments = ["-f", pattern]
+            killProc.arguments = ["-f", "--", pat]
             try? killProc.run()
             killProc.waitUntilExit()
         }
-        Thread.sleep(forTimeInterval: 0.25)
+        Thread.sleep(forTimeInterval: 0.15)
     }
 
     private func bootstrapStandaloneWorkspaceIfNeeded(at targetPath: String) {
         let fm = FileManager.default
-        let primary = "/Volumes/SSDD/PROGS/br-caller"
-        if targetPath == primary { return }
+        if let custom = ProcessInfo.processInfo.environment["PONTE_WORKSPACE_ROOT"], !custom.isEmpty, targetPath == custom {
+            return
+        }
 
         guard let bundledAppDir = Bundle.main.resourceURL?.appendingPathComponent("app").path,
               fm.fileExists(atPath: bundledAppDir + "/pyproject.toml")
@@ -299,7 +518,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
         try? fm.createDirectory(atPath: targetPath + "/.cache/logs", withIntermediateDirectories: true)
 
-        // Always keep bundled app code & compiled web UI synced across upgrades while preserving user data
         let syncProc = Process()
         syncProc.executableURL = URL(fileURLWithPath: "/usr/bin/rsync")
         syncProc.arguments = [
@@ -316,11 +534,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         syncProc.waitUntilExit()
 
         let venvPython = targetPath + "/.venv/bin/python"
-        let sentinel = targetPath + "/.venv/.ponte_deps_installed"
+        let sentinel = targetPath + "/.venv/.ponte_040_installed"
         if fm.fileExists(atPath: venvPython) && fm.fileExists(atPath: sentinel) {
             return
         }
-        // Also accept pre-existing complete venv from 0.2.0 if br_caller is already importable
         if fm.fileExists(atPath: venvPython) {
             let checkImport = Process()
             checkImport.executableURL = URL(fileURLWithPath: venvPython)
@@ -328,7 +545,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             try? checkImport.run()
             checkImport.waitUntilExit()
             if checkImport.terminationStatus == 0 {
-                // Update editable package metadata quickly without re-downloading wheels
                 let quickSync = Process()
                 quickSync.executableURL = URL(fileURLWithPath: "/bin/zsh")
                 quickSync.arguments = [
@@ -345,7 +561,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let bootLog = targetPath + "/.cache/logs/bootstrap.log"
         self.lastLogPath = bootLog
         DispatchQueue.main.async {
-            self.statusLabel.stringValue = "Первичная установка компонентов Ponte 0.2.1 (занимает 2–5 мин только при самом первом запуске)…"
+            self.statusLabel.stringValue = "Первичная установка компонентов \(APP_TITLE) \(APP_VERSION) (занимает 2–5 мин только при первом запуске)…"
         }
 
         let copyScript = """
@@ -387,7 +603,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             let tailLine = self.readTail(of: bootLog, maxLines: 1)
             if !tailLine.isEmpty {
                 DispatchQueue.main.async {
-                    self.statusLabel.stringValue = "Первичная установка Ponte 0.2.1 (только при первом запуске)…\n\(tailLine)"
+                    self.statusLabel.stringValue = "Первичная установка \(APP_TITLE) \(APP_VERSION)…\n\(tailLine)"
                 }
             }
             Thread.sleep(forTimeInterval: 1.0)
@@ -409,14 +625,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
 
-            // 1. Always spawn backend as a direct child of Ponte.app so macOS TCC attributes
-            //    Core Audio Process Tap & Microphone permissions to app.ponte.translator.
-            if self.spawnedBackendByUs, self.checkPonteHealth(port: self.activePort, requireCurrentVersion: true) {
+            if self.spawnedBackendByUs, self.checkBackendHealth(port: self.activePort, requireCurrentVersion: true) {
                 DispatchQueue.main.async { self.presentWebUI() }
                 return
             }
 
-            // 2. Ensure Ollama is running in background if installed
             if let ollamaURL = URL(string: "http://127.0.0.1:11434/api/tags"), !self.checkHTTP(ollamaURL) {
                 DispatchQueue.main.async {
                     self.statusLabel.stringValue = "Запуск локального LLM-сервера Ollama…"
@@ -439,7 +652,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                 }
             }
 
-            // 3. Resolve & bootstrap workspace, cleaning any stale standalone backend
             let root = self.resolveWorkspaceRoot()
             self.cleanupStaleStandaloneProcesses(at: root)
             self.bootstrapStandaloneWorkspaceIfNeeded(at: root)
@@ -450,7 +662,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                 let tail = self.readTail(of: bootLog, maxLines: 4)
                 let details = tail.isEmpty ? "" : "\n\n\(tail)"
                 self.showFailure(
-                    "Не удалось подготовить Python-окружение Ponte.\nПроверьте подключение к интернету и нажмите «Повторить запуск».\(details)",
+                    "Не удалось подготовить Python-окружение \(APP_TITLE).\nПроверьте подключение к интернету и нажмите «Повторить запуск».\(details)",
                     logPath: bootLog
                 )
                 return
@@ -458,30 +670,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
             let chosenPort = self.pickAvailablePort()
             self.activePort = chosenPort
+            let personaArg = IS_BRCALLER ? "brcaller" : "ponte"
 
             DispatchQueue.main.async {
-                self.statusLabel.stringValue = "Открытие студии Ponte 0.3.0 (порт \(chosenPort))…"
+                self.statusLabel.stringValue = "Запуск \(APP_TITLE) \(APP_VERSION) (порт \(chosenPort))…"
             }
 
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: pythonPath)
             proc.currentDirectoryURL = URL(fileURLWithPath: root)
-            proc.arguments = ["-m", "br_caller", "ui", "--host", "127.0.0.1", "--port", "\(chosenPort)", "--no-open"]
+            proc.arguments = ["-m", "br_caller", "ui", "--persona", personaArg, "--host", "127.0.0.1", "--port", "\(chosenPort)", "--no-open"]
             var env = ProcessInfo.processInfo.environment
             env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:\(NSHomeDirectory())/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
             env["HF_HOME"] = root + "/.cache/huggingface"
             env["HUGGINGFACE_HUB_CACHE"] = root + "/.cache/huggingface/hub"
             env["PYTHONUNBUFFERED"] = "1"
-            if let bundledProbe = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("AudioProbe").path,
-               FileManager.default.fileExists(atPath: bundledProbe)
-            {
-                env["PONTE_AUDIO_PROBE"] = bundledProbe
+            if let execDir = Bundle.main.executableURL?.deletingLastPathComponent() {
+                let bundledProbe = execDir.appendingPathComponent("AudioProbe").path
+                if FileManager.default.fileExists(atPath: bundledProbe) {
+                    env["PONTE_AUDIO_PROBE"] = bundledProbe
+                }
+                let bundledOCR = execDir.appendingPathComponent("ScreenOCR").path
+                if FileManager.default.fileExists(atPath: bundledOCR) {
+                    env["PONTE_SCREEN_OCR"] = bundledOCR
+                }
             }
             proc.environment = env
 
             let logDir = root + "/.cache/logs"
             try? FileManager.default.createDirectory(atPath: logDir, withIntermediateDirectories: true)
-            let logPath = logDir + "/native_app_server.log"
+            let logName = IS_BRCALLER ? "brcaller_app_server.log" : "native_app_server.log"
+            let logPath = logDir + "/" + logName
             self.lastLogPath = logPath
             FileManager.default.createFile(atPath: logPath, contents: nil)
             if let fh = FileHandle(forWritingAtPath: logPath) {
@@ -494,17 +713,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                 try proc.run()
                 self.backendProcess = proc
                 self.spawnedBackendByUs = true
+                if !self.pidFilePath.isEmpty {
+                    try? "\(proc.processIdentifier)\n".write(toFile: self.pidFilePath, atomically: true, encoding: .utf8)
+                }
             } catch {
                 self.showFailure(
-                    "Ошибка запуска сервера Ponte: \(error.localizedDescription)",
+                    "Ошибка запуска сервера \(APP_TITLE): \(error.localizedDescription)",
                     logPath: logPath
                 )
                 return
             }
 
-            // Poll up to 180s while process is alive (with non-blocking lifespan it answers in ~0.5–2s)
             for step in 0 ..< 360 {
-                if self.checkPonteHealth(port: chosenPort) {
+                if self.checkBackendHealth(port: chosenPort) {
                     DispatchQueue.main.async { self.presentWebUI() }
                     return
                 }
@@ -522,8 +743,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                     let elapsed = step / 2
                     DispatchQueue.main.async {
                         self.statusLabel.stringValue = tail.isEmpty
-                            ? "Инициализация компонентов Ponte (\(elapsed) сек)…"
-                            : "Инициализация компонентов Ponte (\(elapsed) сек)…\n\(tail)"
+                            ? "Инициализация \(APP_TITLE) (\(elapsed) сек)…"
+                            : "Инициализация \(APP_TITLE) (\(elapsed) сек)…\n\(tail)"
                     }
                 }
                 Thread.sleep(forTimeInterval: 0.5)
@@ -547,7 +768,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         webView.load(URLRequest(url: serverURL))
     }
 
-    // MARK: - WKUIDelegate (Microphone Capture & File Upload Support)
+    // MARK: - WKUIDelegate
 
     func webView(
         _ webView: WKWebView,

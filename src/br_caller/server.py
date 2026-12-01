@@ -11,6 +11,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from urllib.parse import urlparse
+
 from fastapi import (
     FastAPI,
     File,
@@ -22,8 +24,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
 )
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
 from pydantic import BaseModel, Field
@@ -41,6 +42,13 @@ from br_caller.languages import (
     get_language_profile,
 )
 from br_caller.llm.chat_client import ToolCall, UnifiedChatClient
+from br_caller.interview_copilot import (
+    CopilotLLMError,
+    INTERVIEW_FOCUS_PROFILES,
+    extract_text_via_vision_ocr,
+    resolve_screen_ocr_binary,
+    solve_interview_or_coding_task,
+)
 from br_caller.ponte_hub import (
     GREETINGS_BY_LANG,
     PonteCopilotSession,
@@ -124,8 +132,9 @@ class PonteGreetRequest(BaseModel):
 
 class PonteSpeakRequest(BaseModel):
     session_id: str | None = None
-    user_thought: str = Field(..., min_length=1, max_length=1500)
-    partner_lang: str = Field(default="PT-BR")
+    user_thought: str = Field(default="", max_length=2500)
+    exact_partner_text: str | None = Field(default=None, max_length=2500)
+    partner_lang: str = Field(default="EN")
     my_lang: str = Field(default="RU")
     provider: str = Field(default="kokoro")
     send_to_blackhole: bool = Field(default=False)
@@ -133,12 +142,14 @@ class PonteSpeakRequest(BaseModel):
 
 class PonteListenRequest(BaseModel):
     session_id: str | None = None
-    partner_text: str = Field(..., min_length=1, max_length=2000)
-    partner_lang: str = Field(default="PT-BR")
+    partner_text: str = Field(..., min_length=1, max_length=3000)
+    partner_lang: str = Field(default="EN")
     my_lang: str = Field(default="RU")
     speak_incoming: bool = Field(default=False)
     listen_device: str | None = None
     provider: str = Field(default="kokoro")
+    interview_mode: bool = Field(default=False)
+    interview_focus: str = Field(default="asic_fpga")
 
 
 class PonteLiveStartRequest(BaseModel):
@@ -146,11 +157,55 @@ class PonteLiveStartRequest(BaseModel):
     source_bundle_id: str = Field(default="system")
     source_label: str = Field(default="Весь звук Мака (Google Meet / Zoom)")
     my_lang: str = Field(default="RU")
-    partner_lang: str = Field(default="PT-BR")
+    partner_lang: str = Field(default="EN")
     provider: str = Field(default="kokoro")
     listen_device: str | None = None
     speak_incoming: bool = Field(default=True)
     mute_original: bool = Field(default=False)
+    interview_mode: bool = Field(default=False)
+    interview_focus: str = Field(default="asic_fpga")
+    chunk_seconds: float = Field(default=2.6, ge=1.8, le=6.0)
+
+
+class PonteLiveUpdateRequest(BaseModel):
+    session_id: str | None = None
+    my_lang: str | None = None
+    partner_lang: str | None = None
+    provider: str | None = None
+    listen_device: str | None = None
+    speak_incoming: bool | None = None
+    interview_mode: bool | None = None
+    interview_focus: str | None = None
+    chunk_seconds: float | None = Field(default=None, ge=1.8, le=6.0)
+
+
+class PonteCopilotSolveRequest(BaseModel):
+    session_id: str | None = None
+    problem_text: str = Field(..., min_length=2, max_length=8000)
+    domain_focus: str = Field(default="asic_fpga", max_length=300)
+    partner_lang: str = Field(default="EN")
+    my_lang: str = Field(default="RU")
+
+
+class PonteCopilotScreenCaptureRequest(BaseModel):
+    session_id: str | None = None
+    domain_focus: str = Field(default="asic_fpga", max_length=300)
+    partner_lang: str = Field(default="EN")
+    my_lang: str = Field(default="RU")
+    extra_hint: str | None = Field(default=None, max_length=8000)
+
+
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+LOCAL_ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]", "testserver"}
+
+
+def _reject_env_control_chars(*values: str | None) -> None:
+    for val in values:
+        if val is not None and any(ch in val for ch in ("\r", "\n", "\x00")):
+            raise HTTPException(
+                status_code=400,
+                detail="Недопустимые управляющие символы (перенос строки / NUL) в полях настроек.",
+            )
 
 
 @dataclass
@@ -211,8 +266,9 @@ def create_app(
     async def _background_tts_warmup() -> None:
         warmup_state["warming"] = True
         try:
-            prov = await get_cached_tts(cfg.tts_provider, "PT-BR")
-            logger.info(f"Pre-warmed TTS provider in background: {prov.voice_label}")
+            for warm_lang in ("EN", "PT-BR"):
+                prov = await get_cached_tts(cfg.tts_provider, warm_lang)
+                logger.info(f"Pre-warmed TTS provider in background ({warm_lang}): {prov.voice_label}")
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -233,19 +289,44 @@ def create_app(
             if bg_task is not None and not bg_task.done():
                 bg_task.cancel()
 
+    is_brcaller_persona = cfg.app_persona == "brcaller"
     app = FastAPI(
-        title="Ponte",
-        version="0.3.0",
-        description="Ponte — Multilingual (EN / PT-BR / ES / RU) AI Voice & Call Multitool by Ternara Studio.",
+        title="BR-Caller" if is_brcaller_persona else "Ponte",
+        version="0.4.0",
+        description=(
+            "BR-Caller — Outbound Multilingual AI Phone Agent by Ternara Studio."
+            if is_brcaller_persona
+            else "Ponte (T · Translator) — Real-Time Call Translator & Technical Interview Co-Pilot by Ternara Studio."
+        ),
         lifespan=lifespan,
     )
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    @app.middleware("http")
+    async def _local_origin_and_host_guard(request: Request, call_next):
+        path = request.url.path
+        is_twilio_path = path.startswith("/twilio/")
+
+        # 1. Host header validation (blocks DNS rebinding to localhost)
+        raw_host = (request.headers.get("host") or "").strip().lower()
+        host_only = raw_host.split(":", 1)[0] if not raw_host.startswith("[") else raw_host.split("]", 1)[0] + "]"
+        allowed_hosts = set(LOCAL_ALLOWED_HOSTS)
+        if is_twilio_path and cfg.public_base_url:
+            pub_host = (urlparse(cfg.public_base_url).hostname or "").lower()
+            if pub_host:
+                allowed_hosts.add(pub_host)
+        if host_only and host_only not in allowed_hosts:
+            return JSONResponse(status_code=403, content={"detail": "Forbidden Host header"})
+
+        # 2. Cross-site Origin check on local API routes (blocks any website from driving localhost)
+        if not is_twilio_path:
+            origin = request.headers.get("origin")
+            if origin is not None:
+                parsed_origin = urlparse(origin)
+                origin_host = (parsed_origin.hostname or "").lower()
+                if parsed_origin.scheme not in ("http", "https") or origin_host not in LOCAL_ALLOWED_HOSTS:
+                    return JSONResponse(status_code=403, content={"detail": "Cross-origin access denied"})
+
+        return await call_next(request)
 
     def _public_request_url(request: Request) -> str:
         if cfg.public_base_url:
@@ -279,16 +360,20 @@ def create_app(
     async def health() -> dict[str, Any]:
         return {
             "status": "ok",
-            "app_name": "Ponte",
-            "version": "0.3.0",
+            "app_name": "BR-Caller" if is_brcaller_persona else "Ponte",
+            "app_persona": cfg.app_persona,
+            "agent_slot": "C" if is_brcaller_persona else "T",
+            "t27_catalog": "C · Caller" if is_brcaller_persona else "T · Translator",
+            "version": "0.4.0",
             "vendor": "Ternara Studio",
-            "bundle_id": "app.ponte.translator",
+            "bundle_id": "studio.ternara.brcaller" if is_brcaller_persona else "app.ponte.translator",
             "tts_provider": cfg.tts_provider,
             "tts_warmed": len(tts_cache) > 0,
             "tts_warming": bool(warmup_state["warming"]),
             "stt_provider": cfg.stt_provider,
             "llm_provider": cfg.llm_provider,
             "llm_model": cfg.llm_model,
+            "screen_ocr_available": resolve_screen_ocr_binary() is not None,
         }
 
     @app.get("/calls")
@@ -359,6 +444,16 @@ def create_app(
         )
 
         return {
+            "app_persona": cfg.app_persona,
+            "version": "0.4.0",
+            "agent_slot": "C" if is_brcaller_persona else "T",
+            "screen_ocr_available": resolve_screen_ocr_binary() is not None,
+            "interview_focus_presets": [
+                {"id": "asic_fpga", "label": "ASIC / FPGA / Firmware"},
+                {"id": "software", "label": "Software / Full-Stack / AI"},
+                {"id": "system_design", "label": "System Design"},
+                {"id": "general", "label": "Tech & Contract Call"},
+            ],
             "languages": [
                 {
                     "code": p.code,
@@ -388,9 +483,11 @@ def create_app(
 
     @app.post("/api/voice-profile")
     async def api_upload_voice_profile(file: UploadFile = File(...)) -> dict[str, Any]:
-        raw = await file.read()
+        raw = await file.read(MAX_UPLOAD_BYTES + 1)
         if not raw:
             raise HTTPException(status_code=400, detail="Пустой аудиофайл.")
+        if len(raw) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Аудиофайл превышает лимит 15 МБ.")
         try:
             status = await asyncio.to_thread(
                 voice_store.save_from_bytes,
@@ -457,6 +554,17 @@ def create_app(
 
     @app.post("/api/settings")
     async def api_update_settings(req: RuntimeSettingsUpdateRequest) -> dict[str, Any]:
+        _reject_env_control_chars(
+            req.twilio_account_sid,
+            req.twilio_auth_token,
+            req.twilio_from_number,
+            req.public_base_url,
+            req.llm_provider,
+            req.llm_model,
+            req.openai_api_key,
+            req.anthropic_api_key,
+            req.gemini_api_key,
+        )
         env_path = cfg.project_root / ".env"
         existing_lines: list[str] = (
             env_path.read_text(encoding="utf-8").splitlines() if env_path.exists() else []
@@ -525,8 +633,11 @@ def create_app(
     ) -> PonteCopilotSession:
         sid = sanitize_call_id(session_id or CallRegistry.generate_call_id("ponte"))
         sess = ponte_sessions.get(sid)
-        p_code = get_language_profile(partner_lang).code
-        m_code = get_language_profile(my_lang).code
+        try:
+            p_code = get_language_profile(partner_lang).code
+            m_code = get_language_profile(my_lang).code
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         if sess is None:
             sess = PonteCopilotSession(session_id=sid, partner_lang=p_code, my_lang=m_code)
             ponte_sessions[sid] = sess
@@ -591,13 +702,31 @@ def create_app(
     @app.post("/api/ponte/speak")
     async def api_ponte_speak(req: PonteSpeakRequest) -> dict[str, Any]:
         sess = _get_or_create_ponte_session(req.session_id, req.partner_lang, req.my_lang)
-        spoken = await humanize_and_translate_outgoing(
-            cfg,
-            user_thought=req.user_thought,
-            target_lang=sess.partner_lang,
-            history=sess.turns,
-        )
-        provider = await get_cached_tts(req.provider, sess.partner_lang)
+        direct = (req.exact_partner_text or "").strip()
+        thought = (req.user_thought or "").strip()
+        if not direct and not thought:
+            raise HTTPException(status_code=400, detail="Пустая реплика для озвучивания.")
+
+        if direct:
+            spoken = direct
+        else:
+            try:
+                spoken = await humanize_and_translate_outgoing(
+                    cfg,
+                    user_thought=thought,
+                    target_lang=sess.partner_lang,
+                    history=sess.turns,
+                )
+            except Exception as exc:
+                logger.warning(f"Outgoing translation LLM failed: {exc}")
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"LLM-модель ({cfg.llm_provider}/{cfg.llm_model}) недоступна для перевода: {exc}",
+                ) from exc
+        try:
+            provider = await get_cached_tts(req.provider, sess.partner_lang)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         synth = await provider.synthesize_async(spoken)
 
         studio_dir = cfg.resolved_samples_dir / "studio"
@@ -614,7 +743,7 @@ def create_app(
         sess.turns.append(
             {
                 "role": "me",
-                "original": req.user_thought.strip(),
+                "original": thought or "Суфлёр у камеры",
                 "text": spoken,
                 "lang": sess.partner_lang,
                 "audio_url": f"/api/audio/studio/{fname}",
@@ -623,11 +752,13 @@ def create_app(
         )
         return {
             "session_id": sess.session_id,
-            "original_thought": req.user_thought.strip(),
+            "original_thought": thought or spoken,
             "spoken_text": spoken,
             "audio_url": f"/api/audio/studio/{fname}",
             "sent_to_blackhole": sent_bh,
             "turns": sess.turns,
+            "camera_cue_partner": sess.camera_cue_partner,
+            "camera_cue_native": sess.camera_cue_native,
             "essence_bullets": sess.essence_bullets,
             "suggestions": sess.suggested_replies,
         }
@@ -639,20 +770,29 @@ def create_app(
         speak_incoming: bool,
         listen_device: str | None,
         tts_provider_name: str,
+        interview_mode: bool = False,
+        interview_focus: str = "asic_fpga",
     ) -> dict[str, Any]:
+        sess.interview_mode = interview_mode
+        sess.interview_focus = interview_focus or sess.interview_focus
         analysis = await translate_incoming_and_suggest_replies(
             cfg,
             partner_text=partner_text,
             partner_lang=sess.partner_lang,
             my_lang=sess.my_lang,
             history=sess.turns,
+            interview_mode=sess.interview_mode,
+            interview_focus=sess.interview_focus,
         )
         incoming_audio_url: str | None = None
         in_wav_to_play: Path | None = None
-        if speak_incoming and analysis["translation"].strip():
+        in_duration_s: float = 0.0
+        is_degraded = bool(analysis.get("degraded"))
+        if speak_incoming and not is_degraded and analysis["translation"].strip():
             try:
                 in_tts = await get_cached_tts(tts_provider_name, sess.my_lang)
                 in_synth = await in_tts.synthesize_async(analysis["translation"])
+                in_duration_s = float(in_synth.duration_s)
                 studio_dir = cfg.resolved_samples_dir / "studio"
                 studio_dir.mkdir(parents=True, exist_ok=True)
                 in_fname = f"ponte_in_{sess.my_lang.lower().replace('-', '_')}_{uuid.uuid4().hex[:6]}.wav"
@@ -668,16 +808,26 @@ def create_app(
             "text": analysis["translation"],
             "lang": sess.partner_lang,
             "audio_url": incoming_audio_url,
+            "degraded": is_degraded,
             "channel": f"Наушники ({listen_device or 'динамики'})" if in_wav_to_play else "Субтитры",
         }
         sess.turns.append(turn_entry)
-        if analysis["essence_bullets"]:
-            sess.essence_bullets = analysis["essence_bullets"]
-        sess.suggested_replies = analysis["suggestions"]
+        if not is_degraded:
+            sess.camera_cue_partner = str(analysis.get("camera_cue_partner") or "")
+            sess.camera_cue_native = str(analysis.get("camera_cue_native") or "")
+            if analysis["essence_bullets"]:
+                sess.essence_bullets = analysis["essence_bullets"]
+            sess.suggested_replies = analysis["suggestions"]
+        else:
+            sess.camera_cue_partner = ""
+            sess.camera_cue_native = ""
+            sess.suggested_replies = []
 
-        # Play voice-over asynchronously into personal output so subtitles appear immediately
         if in_wav_to_play is not None:
             wav_ref = in_wav_to_play
+            # Prevent system-wide Core Audio Tap from re-capturing Ponte's own personal speaker playback (M9)
+            if live_monitor.running and live_monitor.source_bundle_id == "system" and in_duration_s > 0:
+                live_monitor.mark_outgoing_speech(in_duration_s)
 
             async def _play_personal_bg() -> None:
                 ok_play, dev_used = await asyncio.to_thread(
@@ -692,11 +842,16 @@ def create_app(
             "session_id": sess.session_id,
             "partner_original": partner_text.strip(),
             "translation": analysis["translation"],
+            "degraded": is_degraded,
+            "llm_error": analysis.get("llm_error"),
+            "camera_cue_partner": sess.camera_cue_partner,
+            "camera_cue_native": sess.camera_cue_native,
             "incoming_audio_url": incoming_audio_url,
             "played_on_device": listen_device,
             "turns": sess.turns,
             "essence_bullets": sess.essence_bullets,
             "suggestions": sess.suggested_replies,
+            "copilot_card": sess.latest_copilot_card,
         }
 
     @app.post("/api/ponte/listen")
@@ -708,6 +863,8 @@ def create_app(
             speak_incoming=req.speak_incoming,
             listen_device=req.listen_device,
             tts_provider_name=req.provider,
+            interview_mode=req.interview_mode,
+            interview_focus=req.interview_focus,
         )
 
     @app.get("/api/ponte/session/{session_id}")
@@ -718,21 +875,29 @@ def create_app(
             return {
                 "session_id": sid,
                 "turns": [],
+                "camera_cue_partner": "",
+                "camera_cue_native": "",
                 "essence_bullets": [],
                 "suggestions": [],
+                "copilot_card": None,
                 "live": live_monitor.get_state(),
             }
         return {
             "session_id": sess.session_id,
             "turns": sess.turns,
+            "camera_cue_partner": sess.camera_cue_partner,
+            "camera_cue_native": sess.camera_cue_native,
             "essence_bullets": sess.essence_bullets,
             "suggestions": sess.suggested_replies,
+            "copilot_card": sess.latest_copilot_card,
             "live": live_monitor.get_state(),
         }
 
     @app.post("/api/ponte/live/start")
     async def api_ponte_live_start(req: PonteLiveStartRequest) -> dict[str, Any]:
         sess = _get_or_create_ponte_session(req.session_id, req.partner_lang, req.my_lang)
+        sess.interview_mode = req.interview_mode
+        sess.interview_focus = req.interview_focus
 
         async def _handle_tapped_wav(wav_path: Path) -> bool:
             from br_caller.stt.factory import LocalWhisperTranscriber
@@ -755,6 +920,8 @@ def create_app(
                 speak_incoming=live_monitor.speak_incoming,
                 listen_device=live_monitor.listen_device,
                 tts_provider_name=live_monitor.tts_provider,
+                interview_mode=live_monitor.interview_mode,
+                interview_focus=live_monitor.interview_focus,
             )
             return True
 
@@ -769,6 +936,9 @@ def create_app(
                 listen_device=req.listen_device,
                 speak_incoming=req.speak_incoming,
                 mute_original=req.mute_original,
+                interview_mode=req.interview_mode,
+                interview_focus=req.interview_focus,
+                chunk_seconds=req.chunk_seconds,
                 on_captured_wav=_handle_tapped_wav,
             )
         except Exception as exc:
@@ -778,14 +948,172 @@ def create_app(
             "session_id": sess.session_id,
             "live": state,
             "turns": sess.turns,
+            "camera_cue_partner": sess.camera_cue_partner,
+            "camera_cue_native": sess.camera_cue_native,
             "essence_bullets": sess.essence_bullets,
             "suggestions": sess.suggested_replies,
+            "copilot_card": sess.latest_copilot_card,
         }
 
     @app.post("/api/ponte/live/stop")
     async def api_ponte_live_stop() -> dict[str, Any]:
         state = await live_monitor.stop()
         return {"live": state}
+
+    @app.post("/api/ponte/live/update")
+    async def api_ponte_live_update(req: PonteLiveUpdateRequest) -> dict[str, Any]:
+        target_sid = req.session_id or live_monitor.session_id
+        sess = ponte_sessions.get(sanitize_call_id(target_sid)) if target_sid else None
+        if req.my_lang is not None:
+            try:
+                m_code = get_language_profile(req.my_lang).code
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            live_monitor.my_lang = m_code
+            if sess is not None:
+                sess.my_lang = m_code
+        if req.partner_lang is not None:
+            try:
+                p_code = get_language_profile(req.partner_lang).code
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            live_monitor.partner_lang = p_code
+            if sess is not None:
+                sess.partner_lang = p_code
+        if req.provider is not None:
+            live_monitor.tts_provider = req.provider.strip().lower()
+        if req.listen_device is not None:
+            live_monitor.listen_device = req.listen_device.strip() or None
+        if req.speak_incoming is not None:
+            live_monitor.speak_incoming = req.speak_incoming
+        if req.interview_mode is not None:
+            live_monitor.interview_mode = req.interview_mode
+            if sess is not None:
+                sess.interview_mode = req.interview_mode
+        if req.interview_focus is not None:
+            live_monitor.interview_focus = req.interview_focus.strip() or "asic_fpga"
+            if sess is not None:
+                sess.interview_focus = live_monitor.interview_focus
+        if req.chunk_seconds is not None:
+            live_monitor.chunk_seconds = max(1.8, min(6.0, float(req.chunk_seconds)))
+        return {"live": live_monitor.get_state()}
+
+    @app.post("/api/ponte/copilot/solve")
+    async def api_ponte_copilot_solve(req: PonteCopilotSolveRequest) -> dict[str, Any]:
+        sess = _get_or_create_ponte_session(req.session_id, req.partner_lang, req.my_lang)
+        sess.interview_mode = True
+        sess.interview_focus = req.domain_focus
+        try:
+            card = await solve_interview_or_coding_task(
+                cfg,
+                problem_text=req.problem_text,
+                domain_focus=req.domain_focus,
+                partner_lang=sess.partner_lang,
+                my_lang=sess.my_lang,
+                history=sess.turns,
+            )
+        except CopilotLLMError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        sess.latest_copilot_card = card
+        if card.get("spoken_pitch_partner"):
+            sess.camera_cue_partner = str(card["spoken_pitch_partner"])
+            sess.camera_cue_native = str(card.get("spoken_pitch_native") or "")
+        return {
+            "session_id": sess.session_id,
+            "copilot_card": card,
+            "camera_cue_partner": sess.camera_cue_partner,
+            "camera_cue_native": sess.camera_cue_native,
+            "focus_profiles": list(INTERVIEW_FOCUS_PROFILES.keys()),
+        }
+
+    @app.post("/api/ponte/copilot/screen")
+    async def api_ponte_copilot_screen_capture(req: PonteCopilotScreenCaptureRequest) -> dict[str, Any]:
+        sess = _get_or_create_ponte_session(req.session_id, req.partner_lang, req.my_lang)
+        sess.interview_mode = True
+        sess.interview_focus = req.domain_focus
+        try:
+            ocr_text = await asyncio.to_thread(extract_text_via_vision_ocr, None)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        combined = f"{req.extra_hint.strip()}\n\n{ocr_text}".strip() if req.extra_hint else ocr_text
+        if not combined.strip():
+            raise HTTPException(
+                status_code=400,
+                detail="На экране не удалось распознать текст задачи. Откройте условие задачи на экране или вставьте код вручную.",
+            )
+        try:
+            card = await solve_interview_or_coding_task(
+                cfg,
+                problem_text=combined,
+                domain_focus=req.domain_focus,
+                partner_lang=sess.partner_lang,
+                my_lang=sess.my_lang,
+                history=sess.turns,
+            )
+        except CopilotLLMError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        sess.latest_copilot_card = card
+        if card.get("spoken_pitch_partner"):
+            sess.camera_cue_partner = str(card["spoken_pitch_partner"])
+            sess.camera_cue_native = str(card.get("spoken_pitch_native") or "")
+        return {
+            "session_id": sess.session_id,
+            "ocr_text": ocr_text,
+            "copilot_card": card,
+            "camera_cue_partner": sess.camera_cue_partner,
+            "camera_cue_native": sess.camera_cue_native,
+        }
+
+    @app.post("/api/ponte/copilot/image")
+    async def api_ponte_copilot_image_upload(
+        file: UploadFile = File(...),
+        session_id: str | None = Query(default=None),
+        domain_focus: str = Query(default="asic_fpga"),
+        partner_lang: str = Query(default="EN"),
+        my_lang: str = Query(default="RU"),
+    ) -> dict[str, Any]:
+        raw = await file.read(MAX_UPLOAD_BYTES + 1)
+        if not raw:
+            raise HTTPException(status_code=400, detail="Пустой файл скриншота.")
+        if len(raw) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Скриншот превышает лимит 15 МБ.")
+        sess = _get_or_create_ponte_session(session_id, partner_lang, my_lang)
+        sess.interview_mode = True
+        sess.interview_focus = domain_focus
+        try:
+            ocr_text = await asyncio.to_thread(
+                extract_text_via_vision_ocr,
+                raw,
+                file.filename or "screenshot.png",
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not ocr_text.strip():
+            raise HTTPException(status_code=400, detail="На скриншоте не найден читаемый текст или код.")
+        try:
+            card = await solve_interview_or_coding_task(
+                cfg,
+                problem_text=ocr_text,
+                domain_focus=domain_focus,
+                partner_lang=sess.partner_lang,
+                my_lang=sess.my_lang,
+                history=sess.turns,
+            )
+        except CopilotLLMError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        sess.latest_copilot_card = card
+        if card.get("spoken_pitch_partner"):
+            sess.camera_cue_partner = str(card["spoken_pitch_partner"])
+            sess.camera_cue_native = str(card.get("spoken_pitch_native") or "")
+        return {
+            "session_id": sess.session_id,
+            "ocr_text": ocr_text,
+            "copilot_card": card,
+            "camera_cue_partner": sess.camera_cue_partner,
+            "camera_cue_native": sess.camera_cue_native,
+        }
 
     @app.get("/api/places/search")
     async def api_search_places(
@@ -801,9 +1129,11 @@ def create_app(
         language: str = Query(default="RU"),
     ) -> dict[str, Any]:
         """Transcribe voice-dictated call instructions or mic input via local Whisper."""
-        raw = await file.read()
+        raw = await file.read(MAX_UPLOAD_BYTES + 1)
         if not raw:
             raise HTTPException(status_code=400, detail="Пустой аудиофайл.")
+        if len(raw) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Аудиофайл превышает лимит 15 МБ.")
         from br_caller.voice_clone import _decode_any_audio_bytes
 
         try:

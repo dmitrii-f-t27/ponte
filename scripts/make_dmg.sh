@@ -21,31 +21,35 @@ cleanup() {
 trap cleanup EXIT
 
 ditto --norsrc --noextattr --noacl "$APP" "$STAGE/Ponte.app"
-if [ -f "$STAGE/Ponte.app/Contents/MacOS/AudioProbe" ]; then
-    codesign --force --options runtime --entitlements "$ROOT/macos/BRCaller.entitlements" --sign - "$STAGE/Ponte.app/Contents/MacOS/AudioProbe"
-fi
+for helper in AudioProbe ScreenOCR; do
+    if [ -f "$STAGE/Ponte.app/Contents/MacOS/$helper" ]; then
+        codesign --force --options runtime --entitlements "$ROOT/macos/BRCaller.entitlements" --sign - "$STAGE/Ponte.app/Contents/MacOS/$helper"
+    fi
+done
 codesign --force --options runtime --entitlements "$ROOT/macos/BRCaller.entitlements" --sign - "$STAGE/Ponte.app"
 codesign --verify --deep --strict "$STAGE/Ponte.app"
 
-# Build clean ZIP archive of signed Ponte.app for GitHub Releases
 rm -f "$ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$STAGE/Ponte.app" "$ZIP"
 xattr -c "$ZIP" >/dev/null 2>&1 || true
 
 ln -s /Applications "$STAGE/Applications"
 
-cat > "$STAGE/КАК УСТАНОВИТЬ.txt" <<'EOF'
-Ponte v0.3.0 — Голосовой AI-мультитул для видеозвонков и авто-звонков
+cat > "$STAGE/КАК УСТАНОВИТЬ.txt" <<EOF
+Ponte v${VERSION} (T · Translator) — Синхронный переводчик звонков и Ко-Пилот собеседований (Liquid Glass)
 Разработчик: Ternara Studio (© 2026 Ternara Studio. All rights reserved.)
 Идентификатор пакета: app.ponte.translator
 
 Установка на Mac (Apple Silicon):
 
 1. Перетащите «Ponte.app» в папку Applications («Программы») или на Рабочий стол. Не запускайте программу прямо с примонтированного образа.
-2. Первый запуск на новом Mac (сборка с локальной подписью без платной нотаризации Apple): если macOS покажет предупреждение, откройте «Системные настройки» → «Конфиденциальность и безопасность» → нажмите «Всё равно открыть» (или выполните в Терминале: xattr -dr com.apple.quarantine /Applications/Ponte.app).
-3. При запуске Ponte открывает собственное нативное окно macOS и сам автоматически поднимает в фоне локальные сервисы (Ollama + голосовой сервер Kokoro / Chatterbox MLX).
-4. Для передачи переведённой речи в видеозвонок (Google Meet, Zoom, Telegram, WhatsApp) установите виртуальный микрофон BlackHole: brew install --cask blackhole-2ch && sudo killall -9 coreaudiod, и выберите «BlackHole 2ch» микрофоном в программе звонка.
-5. Все настройки Twilio и ключей LLM доступны прямо внутри окна Ponte по кнопке шестерёнки (Настройки) в правом верхнем углу.
+2. Первый запуск на новом Mac: если macOS покажет предупреждение, откройте «Системные настройки» → «Конфиденциальность и безопасность» → нажмите «Всё равно открыть» (или выполните в Терминале: xattr -dr com.apple.quarantine /Applications/Ponte.app).
+3. Ponte открывается как полупрозрачный плавающий HUD-триптих прямо под веб-камерой MacBook (чтобы ваш взгляд всегда смотрел в камеру):
+   • ⌘1 — Мини-плеер у камеры (режим Hermes)
+   • ⌘2 — Триптих у камеры (Собеседник · Суфлёр/Ко-пилот · Ваш ответ)
+   • ⌘3 — Полное окно (Лайв-кодинг и разбор тестовых заданий)
+   • ⌘P — Закрепить поверх всех окон (Always-on-Top)
+4. Для передачи переведённой речи в Google Meet / Zoom выберите «BlackHole 2ch» микрофоном в настройках звонка (brew install --cask blackhole-2ch).
 EOF
 
 hdiutil create -volname "Ponte ${VERSION}" -srcfolder "$STAGE" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$TMP_DMG"

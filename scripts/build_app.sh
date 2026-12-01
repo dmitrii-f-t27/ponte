@@ -2,18 +2,18 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="0.3.0"
-BUILD_NUM="26"
+VERSION="0.4.0"
+BUILD_NUM="30"
 APP="$ROOT/dist/Ponte.app"
-ICONSET="$ROOT/.cache/NeuAppIcon.iconset"
-ICNS="$ROOT/.cache/NeuAppIcon.icns"
+ICONSET="$ROOT/.cache/LiquidGlassIcon.iconset"
+ICNS="$ROOT/.cache/LiquidGlassIcon.icns"
 
-mkdir -p "$ROOT/dist" "$ROOT/.cache"
+mkdir -p "$ROOT/dist" "$ROOT/.cache" "$ROOT/macos/bin"
 
 echo "1/4 Building frontend production bundle..."
 (cd "$ROOT/web" && npm run build >/dev/null)
 
-echo "2/4 Generating Retina Neumorphic AppIcon.icns..."
+echo "2/4 Generating Retina Apple Liquid Glass AppIcon.icns..."
 PY_RUNNER="python3"
 if [[ -x "$ROOT/.venv/bin/python" ]]; then
   PY_RUNNER="$ROOT/.venv/bin/python"
@@ -31,52 +31,65 @@ if iconset.exists():
     shutil.rmtree(iconset)
 iconset.mkdir(parents=True, exist_ok=True)
 
-def draw_neu_icon(size: int) -> Image.Image:
+def draw_liquid_glass_icon(size: int) -> Image.Image:
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     pad = max(2, int(size * 0.07))
-    radius = int(size * 0.225)
-    # Soft porcelain Neumorphic squircle body
+    radius = int(size * 0.23)
+    # Deep obsidian Liquid Glass squircle
     d.rounded_rectangle(
         [pad, pad, size - pad, size - pad],
         radius=radius,
-        fill=(232, 236, 243, 255),
-        outline=(255, 255, 255, 235),
-        width=max(1, int(size * 0.022)),
+        fill=(9, 13, 22, 250),
+        outline=(255, 255, 255, 86),
+        width=max(1, int(size * 0.018)),
     )
-    # Recessed circular dial well
-    well = int(size * 0.19)
-    d.ellipse(
-        [well, well, size - well, size - well],
-        fill=(222, 227, 236, 255),
-        outline=(198, 206, 219, 255),
-        width=max(1, int(size * 0.016)),
+    # Top specular glass rim arc / glow lens
+    inner = pad + max(1, int(size * 0.035))
+    d.rounded_rectangle(
+        [inner, inner, size - inner, int(size * 0.52)],
+        radius=max(2, int(radius * 0.82)),
+        fill=(120, 175, 255, 28),
+        outline=(255, 255, 255, 42),
+        width=max(1, int(size * 0.01)),
     )
-    # 5 tactile cobalt + amber waveform bars
+    # Triptych 3-bar luminous Liquid Glass emblem (Left cyan · Center camera-focus white/indigo · Right emerald)
     cx = size / 2.0
-    cy = size / 2.0
-    heights = [0.16, 0.30, 0.42, 0.28, 0.16]
-    bar_w = max(2, int(size * 0.058))
-    spacing = size * 0.095
-    for i, h_frac in enumerate(heights):
-        bx = cx + (i - 2) * spacing
-        bh = max(3, int(size * h_frac))
-        color = (245, 158, 11, 255) if i == 3 else (37, 70, 200, 255)
+    cy = size * 0.53
+    bar_w = max(2, int(size * 0.088))
+    gap = size * 0.165
+    specs = [
+        (-gap, 0.25, (56, 189, 248, 240)),
+        (0.0, 0.42, (240, 246, 255, 255)),
+        (gap, 0.25, (52, 211, 153, 240)),
+    ]
+    for dx, h_frac, col in specs:
+        bx = cx + dx
+        bh = max(4, int(size * h_frac))
         d.rounded_rectangle(
             [bx - bar_w / 2, cy - bh / 2, bx + bar_w / 2, cy + bh / 2],
             radius=max(1, bar_w // 2),
-            fill=color,
+            fill=col,
         )
+    # Top 'T' crossbar above center column (T · Translator in T27 OS)
+    top_y = int(size * 0.24)
+    cross_w = int(size * 0.36)
+    cross_h = max(2, int(size * 0.068))
+    d.rounded_rectangle(
+        [cx - cross_w / 2, top_y - cross_h / 2, cx + cross_w / 2, top_y + cross_h / 2],
+        radius=max(1, cross_h // 2),
+        fill=(147, 197, 253, 245),
+    )
     return img
 
 for s in (16, 32, 128, 256, 512):
-    draw_neu_icon(s).save(iconset / f"icon_{s}x{s}.png")
-    draw_neu_icon(s * 2).save(iconset / f"icon_{s}x{s}@2x.png")
+    draw_liquid_glass_icon(s).save(iconset / f"icon_{s}x{s}.png")
+    draw_liquid_glass_icon(s * 2).save(iconset / f"icon_{s}x{s}@2x.png")
 
 subprocess.run(["/usr/bin/iconutil", "-c", "icns", str(iconset), "-o", "$ICNS"], check=True)
 PY
 
-echo "3/4 Compiling native macOS Swift application bundle (Ponte.app)..."
+echo "3/4 Compiling native macOS Swift application bundle (Ponte.app + ScreenOCR)..."
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/app"
 
@@ -84,6 +97,14 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/app"
   -target arm64-apple-macos13.0 \
   "$ROOT/macos/BRCallerApp.swift" \
   -o "$APP/Contents/MacOS/Ponte"
+
+/usr/bin/swiftc -O \
+  -target arm64-apple-macos13.0 \
+  "$ROOT/macos/ScreenOCR.swift" \
+  -o "$ROOT/macos/bin/ScreenOCR"
+
+cp -X "$ROOT/macos/bin/ScreenOCR" "$APP/Contents/MacOS/ScreenOCR"
+chmod +x "$APP/Contents/MacOS/ScreenOCR"
 
 if [[ -f "$ROOT/macos/bin/AudioProbe" ]]; then
   cp -X "$ROOT/macos/bin/AudioProbe" "$APP/Contents/MacOS/AudioProbe"
@@ -117,7 +138,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleVersion</key>
   <string>${BUILD_NUM}</string>
   <key>CFBundleGetInfoString</key>
-  <string>Ponte ${VERSION} — Built by Ternara Studio</string>
+  <string>Ponte ${VERSION} (T · Translator) — Built by Ternara Studio</string>
   <key>NSHumanReadableCopyright</key>
   <string>© 2026 Ternara Studio. All rights reserved.</string>
   <key>LSApplicationCategoryType</key>
@@ -127,9 +148,11 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>Ponte слышит собеседников из программы звонка (Google Meet, Zoom, браузер, Telegram, WhatsApp), чтобы перевести разговор на ваш родной язык.</string>
+  <string>Ponte слышит собеседника из программы звонка (Google Meet, Zoom, браузер, Telegram), чтобы мгновенно переводить разговор на ваш родной язык.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Ponte от Ternara Studio использует микрофон для перевода вашей речи в звонок (через BlackHole 2ch), записи образца вашего голоса и голосовой диктовки.</string>
+  <string>Ponte от Ternara Studio использует микрофон для перевода вашей речи в звонок (через BlackHole 2ch) и голосовой диктовки.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Ponte использует захват экрана и системного звука для перевода видеозвонка и считывания кода/задач с экрана в режиме Ко-Пилота собеседования.</string>
 </dict>
 </plist>
 EOF
@@ -147,12 +170,11 @@ cat > "$APP/Contents/Resources/Credits.html" <<EOF
 </head>
 <body>
   <p>Designed &amp; Engineered by <strong>Ternara Studio</strong></p>
-  <p class="muted">Ponte ${VERSION} — Multilingual AI Voice Caller, Voice Cloning &amp; Live Call Co-Pilot<br>Apple Silicon Native · MIT License</p>
+  <p class="muted">Ponte ${VERSION} (T · Translator) — Liquid Glass Call Translator &amp; Interview Co-Pilot<br>Apple Silicon Native · MIT License</p>
 </body>
 </html>
 EOF
 
-# Bundle application code, compiled web UI, and prebuilt demo samples inside Resources/app
 cp "$ROOT/pyproject.toml" "$ROOT/.env.example" "$ROOT/README.md" "$ROOT/LICENSE" "$APP/Contents/Resources/app/"
 cp -R "$ROOT/src" "$APP/Contents/Resources/app/src"
 mkdir -p "$APP/Contents/Resources/app/web"
@@ -164,9 +186,11 @@ xattr -cr "$APP" 2>/dev/null || true
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 echo "4/4 Ad-hoc signing and verifying $APP..."
-if [[ -f "$APP/Contents/MacOS/AudioProbe" ]]; then
-  /usr/bin/codesign --force --options runtime --entitlements "$ROOT/macos/BRCaller.entitlements" --sign - "$APP/Contents/MacOS/AudioProbe"
-fi
+for helper in AudioProbe ScreenOCR; do
+  if [[ -f "$APP/Contents/MacOS/$helper" ]]; then
+    /usr/bin/codesign --force --options runtime --entitlements "$ROOT/macos/BRCaller.entitlements" --sign - "$APP/Contents/MacOS/$helper"
+  fi
+done
 /usr/bin/codesign --force --options runtime --entitlements "$ROOT/macos/BRCaller.entitlements" --sign - "$APP"
 /usr/bin/codesign --verify --deep --strict "$APP"
 

@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     )
 
     # --- Server & Webhook ---
+    app_persona: Literal["ponte", "brcaller"] = Field(default="ponte")
     host: str = Field(default="0.0.0.0")
     port: int = Field(default=8765, ge=1, le=65535)
     public_base_url: str = Field(default="")
