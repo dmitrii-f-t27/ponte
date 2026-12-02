@@ -54,7 +54,21 @@ class Settings(BaseSettings):
     openai_base_url: str = Field(default="https://api.openai.com/v1")
     anthropic_api_key: str = Field(default="")
     gemini_api_key: str = Field(default="")
-    ollama_base_url: str = Field(default="http://localhost:11434/v1")
+    ollama_base_url: str = Field(default="http://127.0.0.1:11434/v1")
+
+    # --- Universal Auto-Detected Cloud Realtime / Turbo S2S ---
+    cloud_s2s_provider: str = Field(default="")
+    cloud_s2s_transport: str = Field(default="")
+    cloud_s2s_api_key: str = Field(default="")
+    cloud_s2s_base_url: str = Field(default="")
+    cloud_s2s_model: str = Field(default="")
+    cloud_s2s_label: str = Field(default="")
+
+    # --- Ultra-Low-Latency Streaming Specialists (Soniox S2T + Cartesia Sonic TTS + Local CT2) ---
+    soniox_api_key: str = Field(default="")
+    cartesia_api_key: str = Field(default="")
+    cartesia_voice_id: str = Field(default="db6b0ed5-d5d3-463d-ae85-518a07d3c2b4")
+    local_mt_engine: str = Field(default="ct2")
 
     # --- STT ---
     stt_provider: Literal["faster-whisper", "mlx-whisper"] = Field(default="faster-whisper")

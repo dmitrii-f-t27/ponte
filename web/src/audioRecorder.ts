@@ -65,3 +65,57 @@ export async function convertBlobToWav(blob: Blob): Promise<{ blob: Blob; filena
     return { blob, filename: `recorded_voice.${ext}` };
   }
 }
+
+/**
+ * Open a MediaStream strictly bound to a real physical microphone (MacBook Pro Microphone / headset),
+ * NEVER BlackHole 2ch or macOS 'default' (which Ponte routes to BlackHole 2ch during active calls).
+ * Automatically performs a 1ms permission unlock if WebKit masks device labels before the first grant.
+ */
+export async function openRealHardwareMicStream(preferredLabel?: string | null): Promise<MediaStream> {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    throw new Error("Запись с микрофона недоступна в этом окне.");
+  }
+
+  let devs = navigator.mediaDevices.enumerateDevices ? await navigator.mediaDevices.enumerateDevices() : [];
+  const hasLabels = devs.some((d) => d.kind === "audioinput" && Boolean(d.label));
+  if (!hasLabels && navigator.mediaDevices.enumerateDevices) {
+    const warmup = await navigator.mediaDevices.getUserMedia({ audio: true });
+    warmup.getTracks().forEach((t) => t.stop());
+    devs = await navigator.mediaDevices.enumerateDevices();
+  }
+
+  const prefLow = (preferredLabel || "").trim().toLowerCase();
+  const validMics = devs.filter((d) => {
+    if (d.kind !== "audioinput" || !d.deviceId || d.deviceId === "default") return false;
+    const low = d.label.toLowerCase();
+    if (low.includes("blackhole") || low.includes("aggregate") || low.includes("ponte")) return false;
+    if (prefLow && low.includes(prefLow)) return true;
+    if (low.includes("continuity") || low.includes("iphone") || low.includes("ipad") || low.startsWith("ssd")) {
+      return false;
+    }
+    return true;
+  });
+
+  const preferredMatch = prefLow ? validMics.find((d) => d.label.toLowerCase().includes(prefLow)) : undefined;
+  const builtinMatch = validMics.find(
+    (d) => d.label.toLowerCase().includes("macbook") || d.label.toLowerCase().includes("built-in")
+  );
+  const chosen = preferredMatch || builtinMatch || validMics[0];
+
+  if (chosen) {
+    return navigator.mediaDevices.getUserMedia({
+      audio: {
+        deviceId: { exact: chosen.deviceId },
+        echoCancellation: true,
+        noiseSuppression: true,
+      },
+    });
+  }
+
+  return navigator.mediaDevices.getUserMedia({
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: true,
+    },
+  });
+}

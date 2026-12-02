@@ -67,6 +67,9 @@ CALLER_OPENAI_TOOLS: list[dict[str, Any]] = [
 ]
 
 
+_SHARED_OPENAI_CLIENTS: dict[tuple[str, str], Any] = {}
+
+
 class UnifiedChatClient:
     """Provider-agnostic async chat completion wrapper (OpenAI / Ollama / Anthropic / Gemini)."""
 
@@ -123,17 +126,19 @@ class UnifiedChatClient:
         from openai import AsyncOpenAI
 
         if self.settings.llm_provider == "ollama":
-            client = AsyncOpenAI(
-                base_url=self.settings.ollama_base_url,
-                api_key="ollama",
-            )
+            base_url = self.settings.ollama_base_url.replace("://localhost:", "://127.0.0.1:")
+            api_key = "ollama"
         else:
             if not self.settings.openai_api_key:
                 raise ValueError("OPENAI_API_KEY is not set.")
-            client = AsyncOpenAI(
-                base_url=self.settings.openai_base_url or None,
-                api_key=self.settings.openai_api_key,
-            )
+            base_url = self.settings.openai_base_url or "https://api.openai.com/v1"
+            api_key = self.settings.openai_api_key
+
+        ckey = (base_url, api_key)
+        client = _SHARED_OPENAI_CLIENTS.get(ckey)
+        if client is None:
+            client = AsyncOpenAI(base_url=base_url, api_key=api_key, timeout=25.0)
+            _SHARED_OPENAI_CLIENTS[ckey] = client
 
         kwargs: dict[str, Any] = {
             "model": self.settings.llm_model,
@@ -182,11 +187,11 @@ class UnifiedChatClient:
 
         kwargs: dict[str, Any] = {
             "model": self.settings.llm_model,
-            "system": "\n\n".join(system_parts),
             "messages": chat_msgs,
-            "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        if system_parts:
+            kwargs["system"] = "\n\n".join(system_parts)
         if use_caller_tools:
             kwargs["tools"] = [
                 {

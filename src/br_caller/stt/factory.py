@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 from typing import Any
 
 import numpy as np
@@ -68,6 +69,10 @@ def create_pipecat_stt_service(settings: Settings):
     raise ValueError(f"Unsupported STT provider: {settings.stt_provider!r}")
 
 
+_SHARED_FW_MODELS: dict[tuple[str, str, str], Any] = {}
+_FW_INFER_LOCK = threading.Lock()
+
+
 class LocalWhisperTranscriber:
     """Standalone faster-whisper / mlx-whisper transcriber for local mic simulation & QA."""
 
@@ -78,14 +83,21 @@ class LocalWhisperTranscriber:
 
     def _ensure_faster_whisper(self):
         if self._fw_model is None:
-            from faster_whisper import WhisperModel
-
-            self._fw_model = WhisperModel(
+            key = (
                 self.settings.stt_model,
-                device=self.settings.stt_device,
-                compute_type=self.settings.stt_compute_type,
-                download_root=str(self.settings.hf_cache_dir / "faster-whisper"),
+                self.settings.stt_device,
+                self.settings.stt_compute_type,
             )
+            if key not in _SHARED_FW_MODELS:
+                from faster_whisper import WhisperModel
+
+                _SHARED_FW_MODELS[key] = WhisperModel(
+                    self.settings.stt_model,
+                    device=self.settings.stt_device,
+                    compute_type=self.settings.stt_compute_type,
+                    download_root=str(self.settings.hf_cache_dir / "faster-whisper"),
+                )
+            self._fw_model = _SHARED_FW_MODELS[key]
         return self._fw_model
 
     def transcribe_array(self, audio: np.ndarray, sample_rate: int) -> str:
@@ -117,13 +129,20 @@ class LocalWhisperTranscriber:
             return str(res.get("text", "")).strip()
 
         model = self._ensure_faster_whisper()
-        segments, _ = model.transcribe(
-            arr,
-            language=lang,
-            initial_prompt=prompt,
-            vad_filter=True,
-        )
-        return " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
+        with _FW_INFER_LOCK:
+            segments, _ = model.transcribe(
+                arr,
+                language=lang,
+                initial_prompt=prompt,
+                beam_size=1,
+                best_of=1,
+                temperature=0.0,
+                condition_on_previous_text=False,
+                no_speech_threshold=0.58,
+                vad_filter=True,
+                vad_parameters={"min_silence_duration_ms": 220},
+            )
+            return " ".join(seg.text.strip() for seg in segments if seg.text.strip()).strip()
 
     def transcribe_file(self, audio_path: Path) -> str:
         """Transcribe a WAV/audio file from disk."""

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import os
 import threading
 import time
@@ -12,11 +14,29 @@ from loguru import logger
 
 from br_caller.tts.base import SynthesisResult, TTSProvider, normalize_audio_float32, save_wav
 
+# Dedicated single-thread executor for MLX GPU operations so mlx==0.32+ always
+# executes load + generate on the same OS thread with a valid GPU stream.
+_MLX_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="chatterbox-mlx")
+
 # Short clean Brazilian Portuguese male phrase used to bootstrap a consistent male
 # Brazilian Portuguese reference timbre when no custom CHATTERBOX_REF_AUDIO is given.
 DEFAULT_BOOTSTRAP_REF_TEXT_PT_BR = (
     "Olá, tudo bem? Meu nome é Lucas, estou ligando para confirmar uma informação rápida."
 )
+
+
+def _ensure_mlx_gpu_stream() -> None:
+    """Ensure current worker thread has a valid default MLX GPU stream on mlx>=0.32."""
+    try:
+        import mlx.core as mx
+
+        mx.set_default_device(mx.gpu)
+        try:
+            _ = mx.default_stream(mx.gpu)
+        except Exception:
+            mx.set_default_stream(mx.new_stream(mx.gpu))
+    except Exception as exc:
+        logger.debug(f"MLX stream init note: {exc}")
 
 
 class ChatterboxMlxTTSProvider(TTSProvider):
@@ -88,7 +108,8 @@ class ChatterboxMlxTTSProvider(TTSProvider):
         self._resolved_ref_audio = bootstrap_wav
         return bootstrap_wav
 
-    def _ensure_loaded(self):
+    def _ensure_loaded_on_worker(self):
+        _ensure_mlx_gpu_stream()
         if self._model is not None:
             return self._model
         with self._lock:
@@ -110,22 +131,11 @@ class ChatterboxMlxTTSProvider(TTSProvider):
             return self._model
 
     def warmup(self) -> None:
-        self._ensure_loaded()
+        _MLX_EXECUTOR.submit(self._ensure_loaded_on_worker).result()
 
-    def synthesize(self, text: str) -> SynthesisResult:
-        cleaned = text.strip()
-        if not cleaned:
-            return SynthesisResult(
-                audio=np.zeros(0, dtype=np.float32),
-                sample_rate=self.sample_rate,
-                duration_s=0.0,
-                elapsed_s=0.0,
-                rtf=0.0,
-                provider=self.name,
-                voice=self.voice_label,
-            )
-
-        model = self._ensure_loaded()
+    def _synthesize_on_worker(self, cleaned: str) -> SynthesisResult:
+        _ensure_mlx_gpu_stream()
+        model = self._ensure_loaded_on_worker()
         ref_path = self._ensure_ref_audio()
 
         t0 = time.perf_counter()
@@ -167,3 +177,24 @@ class ChatterboxMlxTTSProvider(TTSProvider):
             provider=self.name,
             voice=f"{self.model_id.split('/')[-1]}:{ref_path.stem}",
         )
+
+    def synthesize(self, text: str) -> SynthesisResult:
+        cleaned = text.strip()
+        if not cleaned:
+            return SynthesisResult(
+                audio=np.zeros(0, dtype=np.float32),
+                sample_rate=self.sample_rate,
+                duration_s=0.0,
+                elapsed_s=0.0,
+                rtf=0.0,
+                provider=self.name,
+                voice=self.voice_label,
+            )
+        return _MLX_EXECUTOR.submit(self._synthesize_on_worker, cleaned).result()
+
+    async def synthesize_async(self, text: str) -> SynthesisResult:
+        cleaned = text.strip()
+        if not cleaned:
+            return self.synthesize("")
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(_MLX_EXECUTOR, self._synthesize_on_worker, cleaned)

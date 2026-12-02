@@ -38,7 +38,8 @@ def test_web_api_config_tts_multilingual_and_spa() -> None:
     assert codes == ["EN", "PT-BR", "ES", "RU"]
     assert body["app_persona"] == "ponte"
     assert body["agent_slot"] == "T"
-    assert body["version"] == "0.4.0"
+    assert body["version"] == "0.5.1"
+    assert body["default_tts_provider"] in ("kokoro", "my-voice")
     assert "kokoro" in body["tts_providers"]
 
     tts_resp = client.post(
@@ -64,7 +65,7 @@ def test_web_api_config_tts_multilingual_and_spa() -> None:
     assert h["app_name"] == "Ponte"
     assert h["agent_slot"] == "T"
     assert h["t27_catalog"] == "T · Translator"
-    assert h["version"] == "0.4.0"
+    assert h["version"] == "0.5.1"
     assert h["vendor"] == "Ternara Studio"
 
 
@@ -301,8 +302,141 @@ def test_blackhole_playback_failure_is_non_recursive_and_llm_failure_honest(tmp_
     # M4: Live update endpoint updates runtime parameters cleanly
     upd = client.post(
         "/api/ponte/live/update",
-        json={"speak_incoming": False, "interview_mode": True, "interview_focus": "system_design", "chunk_seconds": 2.4},
+        json={
+            "speak_incoming": False,
+            "auto_mic": False,
+            "interview_mode": True,
+            "interview_focus": "system_design",
+            "chunk_seconds": 2.4,
+        },
     )
     assert upd.status_code == 200
     assert upd.json()["live"]["speak_incoming"] is False
+    assert upd.json()["live"]["auto_mic"] is False
     assert upd.json()["live"]["interview_focus"] == "system_design"
+
+    # First-run onboarding selftest endpoints
+    st_preflight = client.get("/api/ponte/selftest/status")
+    assert st_preflight.status_code == 200
+    assert "mic_permission" in st_preflight.json()
+
+    hp_test = client.post("/api/ponte/selftest/headphones", json={"my_lang": "RU", "provider": "kokoro"})
+    assert hp_test.status_code == 200
+    assert hp_test.json()["audio_url"].startswith("/api/audio/studio/")
+
+    bh_test = client.post("/api/ponte/selftest/blackhole", json={"partner_lang": "EN", "provider": "kokoro"})
+    assert bh_test.status_code == 200
+    assert bh_test.json()["audio_url"].startswith("/api/audio/studio/")
+
+    route_test = client.post("/api/ponte/route-call-mic")
+    assert route_test.status_code == 200
+    assert route_test.json()["ok"] is True
+
+    # Verify anti-echo shield blocks loudspeaker echo of incoming translation (hermetic mock)
+    mock_json = '{"translation": "Как он справляется со всеми своими задачами?", "camera_cue_partner": "He is doing well.", "camera_cue_native": "У него всё хорошо.", "essence_bullets": [], "suggestions": []}'
+    with patch(
+        "br_caller.llm.chat_client.UnifiedChatClient.complete",
+        new=AsyncMock(return_value=ChatTurnResult(text=mock_json)),
+    ):
+        in_turn = client.post(
+            "/api/ponte/listen",
+            json={
+                "session_id": "echo_test_sess",
+                "partner_text": "How is he doing with all of his tasks?",
+                "partner_lang": "EN",
+                "my_lang": "RU",
+                "speak_incoming": False,
+            },
+        )
+        assert in_turn.status_code == 200
+        ru_translation = in_turn.json()["translation"]
+
+        echo_attempt = client.post(
+            "/api/ponte/speak",
+            json={
+                "session_id": "echo_test_sess",
+                "user_thought": ru_translation,
+                "partner_lang": "EN",
+                "my_lang": "RU",
+                "send_to_blackhole": False,
+                "from_auto_mic": True,
+            },
+        )
+        assert echo_attempt.status_code == 200
+        assert echo_attempt.json().get("skipped_echo") is True
+
+    # Verify Simultaneous Wait-3 WebSocket handshakes cleanly
+    with client.websocket_connect("/ws/ponte/stream?mode=wait3&my_lang=RU&partner_lang=EN&send_to_blackhole=false") as ws:
+        ready_msg = ws.receive_json()
+        assert ready_msg["type"] == "ready"
+        assert ready_msg["mode"] == "wait3"
+
+    # Verify Universal S2S key auto-detection across multiple providers without overwriting Ollama
+    for raw_key, expected_prov, expected_transport in [
+        ("AIzaSyTestDummyGeminiKey12345", "gemini", "gemini_live"),
+        ("gsk_TestDummyGroqKey1234567890", "groq", "cloud_turbo"),
+        ("sk-ant-api03-TestDummyClaudeKey12345", "anthropic", "cloud_turbo"),
+        ("sk-or-v1-TestDummyOpenRouterKey12345", "openrouter", "cloud_turbo"),
+        ("csk-TestDummyCerebrasKey12345", "cerebras", "cloud_turbo"),
+        ("xai-TestDummyGrokKey123456789", "xai", "cloud_turbo"),
+        ("12345678-1234-1234-1234-123456789abc:fx", "deepl", "deepl"),
+        ('export DEEPSEEK_API_KEY="sk-TestDummyDeepSeekKey12345"\n', "deepseek", "cloud_turbo"),
+        ("SONIOX_API_KEY=snx_TestDummySonioxKey1234567890", "soniox", "soniox_rt"),
+        ("sk_car_TestDummyCartesiaSonicKey123456", "cartesia", "cartesia_tts"),
+        ("https://my-proxy.example.com/v1 sk-CustomProxyKey12345", "custom", "cloud_turbo"),
+        ("sk-proj-TestDummyOpenAIKey12345", "openai", "openai_realtime"),
+    ]:
+        s2s_cfg = client.post("/api/ponte/s2s/configure", json={"api_key": raw_key})
+        assert s2s_cfg.status_code == 200, raw_key
+        body = s2s_cfg.json()
+        assert body["provider"] == expected_prov
+        assert body["transport"] == expected_transport
+        assert body["cloud_s2s_ready"] is True
+
+    # Verify Soniox + Cartesia keys compose together into unified pipeline!
+    client.delete("/api/ponte/s2s/configure")
+    r_snx = client.post("/api/ponte/s2s/configure", json={"api_key": "SONIOX_API_KEY=snx_Dummy123456789"})
+    assert r_snx.status_code == 200
+    r_car = client.post("/api/ponte/s2s/configure", json={"api_key": "sk_car_DummyCartesia123456789"})
+    assert r_car.status_code == 200
+    assert r_car.json()["has_soniox_key"] is True
+    assert r_car.json()["has_cartesia_key"] is True
+    assert "Soniox" in r_car.json()["label"] and "Cartesia" in r_car.json()["label"]
+
+    with client.websocket_connect("/ws/ponte/stream?mode=cloud_s2s&my_lang=RU&partner_lang=EN&send_to_blackhole=false") as ws_snx:
+        ready_snx = ws_snx.receive_json()
+        assert ready_snx["type"] == "ready"
+        assert ready_snx["provider"] == "soniox"
+        assert ready_snx["transport"] == "soniox_rt"
+
+    # Verify cloud_turbo WebSocket mode opens cleanly when Groq is active
+    client.post("/api/ponte/s2s/configure", json={"api_key": "gsk_TestDummyGroqKey1234567890"})
+    with client.websocket_connect("/ws/ponte/stream?mode=cloud_s2s&my_lang=RU&partner_lang=EN&send_to_blackhole=false") as ws_cloud:
+        ready_cloud = ws_cloud.receive_json()
+        assert ready_cloud["type"] == "ready"
+        assert ready_cloud["mode"] == "cloud_s2s"
+        assert ready_cloud["provider"] == "groq"
+
+    # Verify Ollama setting was preserved and disconnect resets cloud_s2s_ready
+    st_after = client.get("/api/settings").json()
+    assert st_after["llm_provider"] == "ollama"
+    assert st_after["cloud_s2s_ready"] is True
+    disc = client.delete("/api/ponte/s2s/configure")
+    assert disc.status_code == 200
+    assert disc.json()["cloud_s2s_ready"] is False
+
+    # Verify Local CTranslate2 int8 offline translation + prefix-constrained continuation (0 LLM calls!)
+    from br_caller.local_ct2_mt import extract_incremental_continuation, is_ct2_pair_cached, translate_ct2_sync
+
+    if is_ct2_pair_cached("RU", "EN") and is_ct2_pair_cached("EN", "RU"):
+        en_full = translate_ct2_sync(
+            "Мы хотим запустить самый быстрый перевод прямо во время звонка",
+            source_lang="RU",
+            target_lang="EN",
+            target_prefix_text="We want to launch",
+        )
+        assert en_full.lower().startswith("we want to launch")
+        delta = extract_incremental_continuation("We want to launch", en_full, holdback_last_word=False)
+        assert len(delta) >= 4
+        ru_fast = translate_ct2_sync("Hello, can you hear me clearly?", source_lang="EN", target_lang="RU")
+        assert any("а" <= ch.lower() <= "я" for ch in ru_fast)

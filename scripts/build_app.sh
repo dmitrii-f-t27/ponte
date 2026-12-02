@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="0.4.0"
-BUILD_NUM="30"
+VERSION="0.6.1"
+BUILD_NUM="39"
 APP="$ROOT/dist/Ponte.app"
 ICONSET="$ROOT/.cache/LiquidGlassIcon.iconset"
 ICNS="$ROOT/.cache/LiquidGlassIcon.icns"
@@ -106,6 +106,14 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/app"
 cp -X "$ROOT/macos/bin/ScreenOCR" "$APP/Contents/MacOS/ScreenOCR"
 chmod +x "$APP/Contents/MacOS/ScreenOCR"
 
+/usr/bin/swiftc -O \
+  -target arm64-apple-macos13.0 \
+  "$ROOT/macos/BlackHoleStreamer.swift" \
+  -o "$ROOT/macos/bin/BlackHoleStreamer"
+
+cp -X "$ROOT/macos/bin/BlackHoleStreamer" "$APP/Contents/MacOS/BlackHoleStreamer"
+chmod +x "$APP/Contents/MacOS/BlackHoleStreamer"
+
 if [[ -f "$ROOT/macos/bin/AudioProbe" ]]; then
   cp -X "$ROOT/macos/bin/AudioProbe" "$APP/Contents/MacOS/AudioProbe"
   chmod +x "$APP/Contents/MacOS/AudioProbe"
@@ -186,7 +194,7 @@ xattr -cr "$APP" 2>/dev/null || true
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 echo "4/4 Ad-hoc signing and verifying $APP..."
-for helper in AudioProbe ScreenOCR; do
+for helper in AudioProbe ScreenOCR BlackHoleStreamer; do
   if [[ -f "$APP/Contents/MacOS/$helper" ]]; then
     /usr/bin/codesign --force --options runtime --entitlements "$ROOT/macos/BRCaller.entitlements" --sign - "$APP/Contents/MacOS/$helper"
   fi

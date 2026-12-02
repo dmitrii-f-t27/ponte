@@ -20,10 +20,17 @@ KOKORO_MODEL_URL = (
     "https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
     "model-files-v1.0/kokoro-v1.0.onnx"
 )
+KOKORO_INT8_MODEL_URL = (
+    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
+    "model-files-v1.0/kokoro-v1.0.int8.onnx"
+)
 KOKORO_VOICES_URL = (
     "https://github.com/thewh1teagle/kokoro-onnx/releases/download/"
     "model-files-v1.0/voices-v1.0.bin"
 )
+
+_SHARED_KOKORO_ENGINES: dict[tuple[str, str], object] = {}
+_SHARED_KOKORO_LOCK = threading.Lock()
 
 
 def _download_file(url: str, dest: Path) -> Path:
@@ -76,16 +83,67 @@ class KokoroTTSProvider(TTSProvider):
         with self._lock:
             if self._kokoro is not None:
                 return self._kokoro
-            _download_file(KOKORO_MODEL_URL, self.model_path)
-            _download_file(KOKORO_VOICES_URL, self.voices_path)
 
-            from kokoro_onnx import Kokoro
+            shared_roots = [
+                Path.home() / "Library" / "Application Support" / "PonteTranslator" / ".cache" / "kokoro",
+                Path(__file__).resolve().parent.parent.parent.parent / ".cache" / "kokoro",
+            ]
+            int8_candidate = self.cache_dir / "kokoro-v1.0.int8.onnx"
+            chosen_model = self.model_path
+            if int8_candidate.exists() and int8_candidate.stat().st_size > 40_000_000:
+                chosen_model = int8_candidate
+            elif not chosen_model.exists() or chosen_model.stat().st_size == 0:
+                reused = next(
+                    (
+                        r / "kokoro-v1.0.int8.onnx"
+                        for r in shared_roots
+                        if (r / "kokoro-v1.0.int8.onnx").exists() and (r / "kokoro-v1.0.int8.onnx").stat().st_size > 40_000_000
+                    ),
+                    None,
+                )
+                if reused is not None:
+                    chosen_model = reused
+                else:
+                    _download_file(KOKORO_INT8_MODEL_URL, int8_candidate)
+                    chosen_model = int8_candidate
 
-            logger.info(
-                f"Loading Kokoro-82M ONNX ({self.model_path.name}, voice={self.voice}, lang={self.lang})"
-            )
-            kokoro = Kokoro(str(self.model_path), str(self.voices_path))
-            available = set(kokoro.get_voices())
+            voices_file = self.voices_path
+            if not voices_file.exists() or voices_file.stat().st_size == 0:
+                reused_v = next(
+                    (
+                        r / "voices-v1.0.bin"
+                        for r in shared_roots
+                        if (r / "voices-v1.0.bin").exists() and (r / "voices-v1.0.bin").stat().st_size > 5_000_000
+                    ),
+                    None,
+                )
+                if reused_v is not None:
+                    voices_file = reused_v
+                else:
+                    _download_file(KOKORO_VOICES_URL, voices_file)
+
+            engine_key = (str(chosen_model.resolve()), str(voices_file.resolve()))
+            with _SHARED_KOKORO_LOCK:
+                kokoro = _SHARED_KOKORO_ENGINES.get(engine_key)
+                if kokoro is None:
+                    import onnxruntime as ort
+                    from kokoro_onnx import Kokoro
+
+                    logger.info(
+                        f"Loading shared Kokoro-82M ONNX ({chosen_model.name}, ARM64 NEON fast session)"
+                    )
+                    sess_opts = ort.SessionOptions()
+                    sess_opts.intra_op_num_threads = 6
+                    sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+                    ort_sess = ort.InferenceSession(
+                        str(chosen_model),
+                        sess_options=sess_opts,
+                        providers=["CPUExecutionProvider"],
+                    )
+                    kokoro = Kokoro.from_session(ort_sess, str(voices_file))
+                    _SHARED_KOKORO_ENGINES[engine_key] = kokoro
+
+            available = set(kokoro.get_voices())  # type: ignore[attr-defined]
             if self.voice not in available:
                 pt_voices = sorted(v for v in available if v.startswith(("pm_", "pf_")))
                 raise ValueError(
@@ -186,8 +244,13 @@ class KokoroTTSProvider(TTSProvider):
 
     def warmup(self) -> None:
         if self.lang == "ru":
+            self._resolve_macos_russian_voice()
             return
-        self._ensure_loaded()
+        kokoro = self._ensure_loaded()
+        try:
+            kokoro.create("ok", voice=self.voice, speed=self.speed, lang=self.lang)
+        except Exception:
+            pass
 
     def available_portuguese_voices(self) -> list[str]:
         kokoro = self._ensure_loaded()

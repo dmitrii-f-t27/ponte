@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ponte-studio"
-version = "0.4.0"
+version = "0.6.1"
 description = "Ponte (T · Translator) — Real-Time Call Translator & Technical Interview Co-Pilot by Ternara Studio."
 authors = [
     { name = "Ternara Studio" },

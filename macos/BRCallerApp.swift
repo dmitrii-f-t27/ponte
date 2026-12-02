@@ -1,5 +1,7 @@
 import AppKit
 import AVFoundation
+import CoreAudio
+import CoreGraphics
 import Darwin
 import Foundation
 import WebKit
@@ -7,17 +9,44 @@ import WebKit
 #if BRCALLER_STANDALONE
 private let IS_BRCALLER = true
 private let APP_TITLE = "BR-Caller"
-private let APP_VERSION = "0.4.0"
+private let APP_VERSION = "0.6.1"
 #else
 private let IS_BRCALLER = false
 private let APP_TITLE = "Ponte"
-private let APP_VERSION = "0.4.0"
+private let APP_VERSION = "0.6.1"
 #endif
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+/// Native macOS top titlebar drag strip (x >= 84, leaving traffic lights unobstructed on the left).
+/// Supports immediate first-click window dragging even when another app (e.g. Google Meet) is active.
+final class TitlebarDragStripView: NSView {
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        return true
+    }
+
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .openHand)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            window?.zoom(nil)
+            return
+        }
+        window?.performDrag(with: event)
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     private var window: NSWindow!
+    private var statusItem: NSStatusItem?
+    private var trayPinMenuItem: NSMenuItem?
     private var glassView: NSVisualEffectView!
     private var webView: WKWebView!
+    private var dragStripView: TitlebarDragStripView?
+    private var localDragMonitor: Any?
+    private var globalDragMonitor: Any?
     private var spinner: NSProgressIndicator!
     private var statusLabel: NSTextField!
     private var retryButton: NSButton!
@@ -31,21 +60,350 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     private var pinMenuItem: NSMenuItem?
 
     private var serverURL: URL {
-        let suffix = IS_BRCALLER ? "/?app=brcaller" : "/"
+        let suffix = IS_BRCALLER ? "/?app=brcaller&v=\(APP_VERSION)" : "/?v=\(APP_VERSION)"
         return URL(string: "http://127.0.0.1:\(activePort)\(suffix)")!
     }
 
+    private var audioOutputListenerBlock: AudioObjectPropertyListenerBlock?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if !IS_BRCALLER {
+            setupSystemOutputRescue()
+            setupStatusBarTray()
+        }
         setupMainMenu()
         setupWindow()
         startServicesAndLoadUI()
     }
 
+    /// Original Ponte rule (owner 2026-10-14): macOS system default output must NEVER be BlackHole 2ch
+    /// (which is the call's virtual microphone and stalls AudioQueue/AVAudioEngine without a hardware clock).
+    /// Automatically moves system output to user's headphones (AirPods/USB/Wired) or MacBook speakers.
+    private static func caString(_ id: AudioObjectID, selector: AudioObjectPropertySelector) -> String? {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: selector,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var ref: Unmanaged<CFString>?
+        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &ref) == noErr,
+              let cf = ref?.takeUnretainedValue()
+        else { return nil }
+        return cf as String
+    }
+
+    private static func hasOutputStreams(_ id: AudioObjectID) -> Bool {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: kAudioObjectPropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr else { return false }
+        return size >= UInt32(MemoryLayout<AudioStreamID>.size)
+    }
+
+    private static func hasInputStreams(_ id: AudioObjectID) -> Bool {
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: kAudioObjectPropertyScopeInput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr else { return false }
+        return size >= UInt32(MemoryLayout<AudioStreamID>.size)
+    }
+
+    private func restoreSystemInputOffBlackHole() {
+        var defAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var curIn = AudioDeviceID(kAudioObjectUnknown)
+        var curSize = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &defAddr, 0, nil, &curSize, &curIn) == noErr,
+              curIn != kAudioObjectUnknown
+        else { return }
+
+        let curName = (Self.caString(curIn, selector: kAudioObjectPropertyName) ?? "").lowercased()
+        let curUID = (Self.caString(curIn, selector: kAudioDevicePropertyDeviceUID) ?? "").lowercased()
+        let isVirtual = curName.contains("blackhole") || curUID.contains("blackhole") || curName.contains("ponte") || curUID.contains("ponte")
+        guard isVirtual else { return }
+
+        var listAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var listSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &listAddr, 0, nil, &listSize) == noErr,
+              listSize > 0
+        else { return }
+        let count = Int(listSize) / MemoryLayout<AudioDeviceID>.size
+        var devs = [AudioDeviceID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &listAddr, 0, nil, &listSize, &devs) == noErr else { return }
+
+        var builtinMicCandidate: AudioDeviceID?
+        var headsetMicCandidate: AudioDeviceID?
+        for d in devs where Self.hasInputStreams(d) {
+            let n = (Self.caString(d, selector: kAudioObjectPropertyName) ?? "").lowercased()
+            let u = (Self.caString(d, selector: kAudioDevicePropertyDeviceUID) ?? "").lowercased()
+            if n.contains("blackhole") || u.contains("blackhole") || n.contains("ponte") || u.contains("ponte") || n.contains("iphone") || n.contains("ipad") || n.hasPrefix("ssd") {
+                continue
+            }
+            if u == "builtinmicrophonedevice" || n.contains("macbook") || n.contains("built-in") {
+                if builtinMicCandidate == nil { builtinMicCandidate = d }
+            } else {
+                if headsetMicCandidate == nil { headsetMicCandidate = d }
+            }
+        }
+        guard var target = builtinMicCandidate ?? headsetMicCandidate else { return }
+        _ = AudioObjectSetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &defAddr,
+            0,
+            nil,
+            UInt32(MemoryLayout<AudioDeviceID>.size),
+            &target
+        )
+    }
+
+    private func rescueSystemOutputIfBlackHole() {
+        var defAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var curOut = AudioDeviceID(kAudioObjectUnknown)
+        var curSize = UInt32(MemoryLayout<AudioDeviceID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &defAddr, 0, nil, &curSize, &curOut) == noErr,
+              curOut != kAudioObjectUnknown
+        else { return }
+
+        let curName = (Self.caString(curOut, selector: kAudioObjectPropertyName) ?? "").lowercased()
+        let curUID = (Self.caString(curOut, selector: kAudioDevicePropertyDeviceUID) ?? "").lowercased()
+        let needsRescue = curName.contains("blackhole") || curUID.contains("blackhole") || curName.contains("ponte tap") || curUID.contains("ponte.tap")
+        guard needsRescue else { return }
+
+        var listAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDevices,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var listSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &listAddr, 0, nil, &listSize) == noErr,
+              listSize > 0
+        else { return }
+        let count = Int(listSize) / MemoryLayout<AudioDeviceID>.size
+        var devs = [AudioDeviceID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &listAddr, 0, nil, &listSize, &devs) == noErr else { return }
+
+        var headphonesCandidate: AudioDeviceID?
+        var builtinSpeakerCandidate: AudioDeviceID?
+        for d in devs where Self.hasOutputStreams(d) {
+            let n = (Self.caString(d, selector: kAudioObjectPropertyName) ?? "").lowercased()
+            let u = (Self.caString(d, selector: kAudioDevicePropertyDeviceUID) ?? "").lowercased()
+            if n.contains("blackhole") || u.contains("blackhole") || n.contains("ponte") || u.contains("ponte") || n.contains("iphone") || n.contains("ipad") {
+                continue
+            }
+            if u == "builtinspeakerdevice" || n.contains("speakers") || n.contains("динамик") {
+                if builtinSpeakerCandidate == nil { builtinSpeakerCandidate = d }
+            } else {
+                if headphonesCandidate == nil { headphonesCandidate = d }
+            }
+        }
+        guard var target = headphonesCandidate ?? builtinSpeakerCandidate else { return }
+        _ = AudioObjectSetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &defAddr,
+            0,
+            nil,
+            UInt32(MemoryLayout<AudioDeviceID>.size),
+            &target
+        )
+    }
+
+    private func setupSystemOutputRescue() {
+        rescueSystemOutputIfBlackHole()
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                self?.rescueSystemOutputIfBlackHole()
+            }
+        }
+        self.audioOutputListenerBlock = block
+        var defAddr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &defAddr, DispatchQueue.main, block)
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        // Ponte stays alive in the top macOS menu bar tray so calls continue uninterrupted when hidden!
+        return IS_BRCALLER
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            showAndFocusWindow()
+        }
         return true
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if !IS_BRCALLER {
+            sender.orderOut(nil)
+            return false
+        }
+        return true
+    }
+
+    // MARK: - Top macOS Menu Bar Tray (1-Click Instant Show/Hide + Right-Click Menu)
+
+    private func makeTrayTemplateImage() -> NSImage {
+        if #available(macOS 11.0, *),
+           let sym = NSImage(systemSymbolName: "waveform.and.mic", accessibilityDescription: "Ponte") {
+            let cfg = NSImage.SymbolConfiguration(pointSize: 14.0, weight: .semibold)
+            if let configured = sym.withSymbolConfiguration(cfg) {
+                configured.isTemplate = true
+                return configured
+            }
+            sym.isTemplate = true
+            return sym
+        }
+        let img = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            NSColor.black.setStroke()
+            let bars: [(CGFloat, CGFloat)] = [(3, 6), (7, 12), (11, 14), (15, 8)]
+            for (x, h) in bars {
+                let path = NSBezierPath()
+                path.lineWidth = 2.0
+                path.lineCapStyle = .round
+                let y0 = (rect.height - h) / 2.0
+                path.move(to: NSPoint(x: x, y: y0))
+                path.line(to: NSPoint(x: x, y: y0 + h))
+                path.stroke()
+            }
+            return true
+        }
+        img.isTemplate = true
+        return img
+    }
+
+    private func setupStatusBarTray() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let btn = item.button {
+            btn.image = makeTrayTemplateImage()
+            btn.imagePosition = .imageLeading
+            btn.title = "P"
+            btn.font = NSFont.systemFont(ofSize: 11.5, weight: .bold)
+            btn.toolTip = "Ponte — клик: показать/скрыть окно · правый клик: меню"
+            btn.target = self
+            btn.action = #selector(handleTrayStatusButtonClick(_:))
+            btn.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        }
+        self.statusItem = item
+    }
+
+    private func showAndFocusWindow() {
+        guard let win = window else { return }
+        if NSApp.isHidden {
+            NSApp.unhide(nil)
+        }
+        if win.isMiniaturized {
+            win.deminiaturize(nil)
+        }
+        win.level = isPinnedFloating ? .floating : .normal
+        win.makeKeyAndOrderFront(nil)
+        win.orderFrontRegardless()
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func toggleWindowVisibility() {
+        guard let win = window else { return }
+        if win.isVisible && !win.isMiniaturized && !NSApp.isHidden {
+            win.orderOut(nil)
+        } else {
+            showAndFocusWindow()
+        }
+    }
+
+    @objc private func handleTrayStatusButtonClick(_ sender: NSStatusBarButton) {
+        guard let ev = NSApp.currentEvent else {
+            toggleWindowVisibility()
+            return
+        }
+        let isRightClick = (ev.type == .rightMouseUp) || ev.modifierFlags.contains(.control)
+        if isRightClick {
+            let menu = buildTrayContextMenu()
+            statusItem?.menu = menu
+            sender.performClick(nil)
+            statusItem?.menu = nil
+        } else {
+            toggleWindowVisibility()
+        }
+    }
+
+    private func buildTrayContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        let isShown = (window?.isVisible == true) && (window?.isMiniaturized == false) && !NSApp.isHidden
+        let toggleItem = NSMenuItem(
+            title: isShown ? "Скрыть окно Ponte" : "Показать окно Ponte",
+            action: #selector(toggleWindowVisibility),
+            keyEquivalent: ""
+        )
+        toggleItem.target = self
+        menu.addItem(toggleItem)
+        menu.addItem(NSMenuItem.separator())
+
+        let miniItem = NSMenuItem(title: "Мини-плеер у камеры", action: #selector(traySelectMini), keyEquivalent: "1")
+        miniItem.target = self
+        menu.addItem(miniItem)
+
+        let tripItem = NSMenuItem(title: "Триптих (3 колонки)", action: #selector(traySelectTriptych), keyEquivalent: "2")
+        tripItem.target = self
+        menu.addItem(tripItem)
+
+        let expItem = NSMenuItem(title: "Полное окно (Код+)", action: #selector(traySelectExpanded), keyEquivalent: "3")
+        expItem.target = self
+        menu.addItem(expItem)
+
+        menu.addItem(NSMenuItem.separator())
+        let pItem = NSMenuItem(title: "Поверх всех окон", action: #selector(menuTogglePin), keyEquivalent: "p")
+        pItem.target = self
+        pItem.state = isPinnedFloating ? .on : .off
+        self.trayPinMenuItem = pItem
+        menu.addItem(pItem)
+
+        menu.addItem(NSMenuItem.separator())
+        let quitItem = NSMenuItem(
+            title: "Полностью выйти из \(APP_TITLE)",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+        menu.addItem(quitItem)
+        return menu
+    }
+
+    @objc private func traySelectMini() {
+        showAndFocusWindow()
+        menuSetMiniMode()
+    }
+
+    @objc private func traySelectTriptych() {
+        showAndFocusWindow()
+        menuSetTriptychMode()
+    }
+
+    @objc private func traySelectExpanded() {
+        showAndFocusWindow()
+        menuSetExpandedMode()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        restoreSystemInputOffBlackHole()
         if spawnedBackendByUs, let proc = backendProcess, proc.isRunning {
             proc.terminate()
         }
@@ -98,6 +456,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let viewMenu = NSMenu(title: "Вид")
         if !IS_BRCALLER {
             viewMenu.addItem(
+                withTitle: "Мастер настройки и проверка каналов…",
+                action: #selector(menuOpenSetupWizard),
+                keyEquivalent: "0"
+            )
+            viewMenu.addItem(NSMenuItem.separator())
+            viewMenu.addItem(
                 withTitle: "Мини-плеер у камеры (Hermes)",
                 action: #selector(menuSetMiniMode),
                 keyEquivalent: "1"
@@ -129,6 +493,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         NSApp.mainMenu = mainMenu
     }
 
+    @objc private func menuOpenSetupWizard() {
+        applyWindowLayout(mode: "wizard", notifyJS: false)
+        let js = "window.dispatchEvent(new CustomEvent('ponte-open-wizard'));"
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     @objc private func menuSetMiniMode() {
         applyWindowLayout(mode: "mini", notifyJS: true)
     }
@@ -146,7 +516,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     @objc private func reloadWebView() {
-        webView?.load(URLRequest(url: serverURL))
+        let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
+        WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) { [weak self] in
+            guard let self = self else { return }
+            let req = URLRequest(url: self.serverURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            self.webView?.load(req)
+        }
     }
 
     @objc private func handleRetryClicked() {
@@ -182,14 +557,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let targetFrame: NSRect
         switch mode {
         case "mini":
-            window.minSize = NSSize(width: 560, height: 136)
-            targetFrame = topCameraFrame(width: 780, height: 148)
+            window.minSize = NSSize(width: 580, height: 156)
+            targetFrame = topCameraFrame(width: 790, height: 168)
+        case "wizard":
+            window.minSize = NSSize(width: 880, height: 540)
+            targetFrame = topCameraFrame(width: 1120, height: 670)
         case "expanded":
             window.minSize = NSSize(width: 900, height: 540)
             targetFrame = topCameraFrame(width: 1220, height: 760)
         default:
-            window.minSize = NSSize(width: 880, height: 380)
-            targetFrame = topCameraFrame(width: 1180, height: 520)
+            window.minSize = NSSize(width: 880, height: 390)
+            targetFrame = topCameraFrame(width: 1180, height: 480)
         }
         window.setFrame(targetFrame, display: true, animate: true)
         if notifyJS {
@@ -198,10 +576,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         }
     }
 
+    private func stopInteractiveWindowDrag() {
+        if let m = localDragMonitor {
+            NSEvent.removeMonitor(m)
+            localDragMonitor = nil
+        }
+        if let g = globalDragMonitor {
+            NSEvent.removeMonitor(g)
+            globalDragMonitor = nil
+        }
+    }
+
+    private func beginInteractiveWindowDrag() {
+        guard window != nil else { return }
+        if (NSEvent.pressedMouseButtons & 1) == 0 {
+            stopInteractiveWindowDrag()
+            return
+        }
+        if let ev = NSApp.currentEvent, ev.type == .leftMouseDown || ev.type == .leftMouseDragged {
+            window.performDrag(with: ev)
+            return
+        }
+        stopInteractiveWindowDrag()
+        let startMouse = NSEvent.mouseLocation
+        let startOrigin = window.frame.origin
+
+        let updatePos: () -> Void = { [weak self] in
+            guard let self = self, let win = self.window else { return }
+            if (NSEvent.pressedMouseButtons & 1) == 0 {
+                self.stopInteractiveWindowDrag()
+                return
+            }
+            let cur = NSEvent.mouseLocation
+            let nextOrigin = NSPoint(
+                x: round(startOrigin.x + (cur.x - startMouse.x)),
+                y: round(startOrigin.y + (cur.y - startMouse.y))
+            )
+            win.setFrameOrigin(nextOrigin)
+        }
+
+        localDragMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] ev in
+            if ev.type == .leftMouseUp || (NSEvent.pressedMouseButtons & 1) == 0 {
+                self?.stopInteractiveWindowDrag()
+            } else {
+                updatePos()
+            }
+            return ev
+        }
+        globalDragMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] ev in
+            if ev.type == .leftMouseUp || (NSEvent.pressedMouseButtons & 1) == 0 {
+                self?.stopInteractiveWindowDrag()
+            } else {
+                updatePos()
+            }
+        }
+    }
+
     private func setFloatingPinned(_ pinned: Bool, notifyJS: Bool = false) {
         isPinnedFloating = pinned
         window?.level = pinned ? .floating : .normal
         pinMenuItem?.state = pinned ? .on : .off
+        trayPinMenuItem?.state = pinned ? .on : .off
         if notifyJS {
             let flag = pinned ? "true" : "false"
             let js = "window.dispatchEvent(new CustomEvent('ponte-native-pin', { detail: { pinned: \(flag) } }));"
@@ -220,6 +655,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             glassView.appearance = NSAppearance(named: .darkAqua)
             glassView.material = .hudWindow
         }
+    }
+
+    private func currentMicPermissionCode() -> String {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized: return "granted"
+        case .denied, .restricted: return "denied"
+        case .notDetermined: return "not_asked"
+        @unknown default: return "unknown"
+        }
+    }
+
+    private func sendNativePermissionsToJS() {
+        let mic = currentMicPermissionCode()
+        let screen = CGPreflightScreenCaptureAccess() ? "true" : "false"
+        let js = "window.dispatchEvent(new CustomEvent('ponte-native-permissions', { detail: { mic: '\(mic)', screen: \(screen) } }));"
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func openSafePrivacyAnchor(_ anchor: String) {
+        let allowed: Set<String> = ["Privacy_Microphone", "Privacy_ScreenCapture", "Privacy_Accessibility"]
+        guard allowed.contains(anchor),
+              let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")
+        else { return }
+        NSWorkspace.shared.open(url)
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -248,11 +707,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                     self.setNativeGlassTheme(theme)
                 }
             case "startDrag":
-                if (NSEvent.pressedMouseButtons & 1) != 0,
-                   let ev = NSApp.currentEvent,
-                   ev.type == .leftMouseDown || ev.type == .leftMouseDragged
-                {
-                    self.window.performDrag(with: ev)
+                self.beginInteractiveWindowDrag()
+            case "hideToTray":
+                self.window.orderOut(nil)
+            case "checkPermissions":
+                self.sendNativePermissionsToJS()
+            case "requestMicPermission":
+                AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
+                    DispatchQueue.main.async {
+                        self?.sendNativePermissionsToJS()
+                    }
+                }
+            case "requestScreenPermission":
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    _ = CGRequestScreenCaptureAccess()
+                    DispatchQueue.main.async {
+                        self?.sendNativePermissionsToJS()
+                    }
+                }
+            case "openPrivacy":
+                if let anchor = body["anchor"] as? String {
+                    self.openSafePrivacyAnchor(anchor)
                 }
             default:
                 break
@@ -275,14 +750,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             window.backgroundColor = porcelain
             window.center()
         } else {
-            let initialRect = topCameraFrame(width: 1180, height: 520)
+            let initialRect = topCameraFrame(width: 1180, height: 480)
             window = NSWindow(
                 contentRect: initialRect,
                 styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                 backing: .buffered,
                 defer: false
             )
-            window.minSize = NSSize(width: 880, height: 380)
+            window.minSize = NSSize(width: 880, height: 390)
             window.isReleasedWhenClosed = false
             window.title = "Ponte \(APP_VERSION) — T · Translator"
             window.titleVisibility = .hidden
@@ -303,6 +778,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         glassView.material = IS_BRCALLER ? .windowBackground : .hudWindow
         if !IS_BRCALLER {
             glassView.appearance = NSAppearance(named: .darkAqua)
+            glassView.wantsLayer = true
+            glassView.layer?.borderWidth = 1.0
+            glassView.layer?.borderColor = NSColor(calibratedWhite: 1.0, alpha: 0.13).cgColor
         }
 
         let userController = WKUserContentController()
@@ -357,12 +835,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
         glassView.addSubview(stack)
         glassView.addSubview(webView)
+        if !IS_BRCALLER {
+            let stripHeight: CGFloat = 30.0
+            let leftTrafficLightsInset: CGFloat = 80.0
+            let strip = TitlebarDragStripView(
+                frame: NSRect(
+                    x: leftTrafficLightsInset,
+                    y: glassView.bounds.height - stripHeight,
+                    width: max(0, glassView.bounds.width - leftTrafficLightsInset),
+                    height: stripHeight
+                )
+            )
+            strip.autoresizingMask = [.width, .minYMargin]
+            glassView.addSubview(strip)
+            self.dragStripView = strip
+        }
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: glassView.centerXAnchor),
             stack.centerYAnchor.constraint(equalTo: glassView.centerYAnchor),
             statusLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 640),
         ])
 
+        window.delegate = self
         window.contentView = glassView
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -517,6 +1011,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         else { return }
 
         try? fm.createDirectory(atPath: targetPath + "/.cache/logs", withIntermediateDirectories: true)
+        try? fm.removeItem(atPath: targetPath + "/web/dist")
 
         let syncProc = Process()
         syncProc.executableURL = URL(fileURLWithPath: "/usr/bin/rsync")
@@ -534,7 +1029,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         syncProc.waitUntilExit()
 
         let venvPython = targetPath + "/.venv/bin/python"
-        let sentinel = targetPath + "/.venv/.ponte_040_installed"
+        let sentinel = targetPath + "/.venv/.ponte_\(APP_VERSION)_installed"
         if fm.fileExists(atPath: venvPython) && fm.fileExists(atPath: sentinel) {
             return
         }
@@ -765,7 +1260,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         openLogButton.isHidden = true
         statusLabel.isHidden = true
         webView.isHidden = false
-        webView.load(URLRequest(url: serverURL))
+        let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
+        WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) { [weak self] in
+            guard let self = self else { return }
+            let req = URLRequest(url: self.serverURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            self.webView.load(req)
+        }
     }
 
     // MARK: - WKUIDelegate

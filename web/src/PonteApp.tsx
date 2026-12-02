@@ -20,6 +20,7 @@ import {
   RotateCcw,
   Send,
   Settings2,
+  ShieldCheck,
   Sparkles,
   Square,
   Sun,
@@ -27,8 +28,9 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { convertBlobToWav } from "./audioRecorder";
+import { convertBlobToWav, openRealHardwareMicStream } from "./audioRecorder";
 import { LangCode } from "./i18n";
+import { OnboardingWizard } from "./OnboardingWizard";
 
 declare global {
   interface Window {
@@ -70,6 +72,8 @@ interface LiveMonitorState {
   my_lang: string;
   partner_lang: string;
   listen_device: string | null;
+  mic_device?: string | null;
+  auto_mic?: boolean;
   speak_incoming: boolean;
   mute_original: boolean;
   interview_mode?: boolean;
@@ -77,10 +81,15 @@ interface LiveMonitorState {
   chunk_seconds?: number;
   last_rms: number;
   last_peak: number;
+  mic_rms?: number;
+  mic_peak?: number;
+  mic_speaking?: boolean;
+  speaker_busy?: boolean;
   last_error: string | null;
   silence_warning: boolean;
   chunks_captured: number;
   phrases_translated: number;
+  outgoing_phrases?: number;
 }
 
 interface PonteStatus {
@@ -91,6 +100,8 @@ interface PonteStatus {
   blackhole_device_name?: string;
   listen_devices?: ListenDeviceItem[];
   suggested_listen_device?: string | null;
+  suggested_mic_device?: string | null;
+  recommended_source_bundle_id?: string;
   speaker_warning?: boolean;
   call_apps?: CallAppItem[];
   listener_status?: string;
@@ -241,18 +252,38 @@ export function PonteApp() {
 
   const [interviewMode, setInterviewMode] = useState<boolean>(true);
   const [interviewFocus, setInterviewFocus] = useState<string>("asic_fpga");
-  const [chunkSeconds, setChunkSeconds] = useState<number>(2.6);
+  const [chunkSeconds, setChunkSeconds] = useState<number>(1.8);
+  const [streamMode, setStreamMode] = useState<"wait3" | "cloud_s2s">("wait3");
+  const [cloudS2sReady, setCloudS2sReady] = useState<boolean>(false);
+  const [s2sKeyInput, setS2sKeyInput] = useState<string>("");
+  const [s2sConnecting, setS2sConnecting] = useState<boolean>(false);
+  const [s2sProviderLabel, setS2sProviderLabel] = useState<string>("");
+  const [s2sConnectGen, setS2sConnectGen] = useState<number>(0);
+  const [showS2sKeyBox, setShowS2sKeyBox] = useState<boolean>(false);
+  const [liveStreamSource, setLiveStreamSource] = useState<string>("");
+  const [liveStreamPartner, setLiveStreamPartner] = useState<string>("");
+  const [lastFirstAudioMs, setLastFirstAudioMs] = useState<number | null>(null);
+  const speakerBusyRef = useRef<boolean>(false);
 
   // Audio & Backend State (with refs so user choices are NEVER overwritten by polls!)
   const [status, setStatus] = useState<PonteStatus | null>(null);
   const [sourceBundleId, setSourceBundleId] = useState<string>("system");
   const sourceBundleRef = useRef<string>("system");
+  const userPickedSourceRef = useRef<boolean>(false);
   const [listenDevice, setListenDevice] = useState<string>("");
+  const userPickedListenRef = useRef<boolean>(false);
+  const [autoMic, setAutoMic] = useState<boolean>(true);
   const [speakIncoming, setSpeakIncoming] = useState<boolean>(true);
   const [muteOriginal, setMuteOriginal] = useState<boolean>(false);
   const [sendToBlackhole, setSendToBlackhole] = useState<boolean>(true);
   const userToggledBlackholeRef = useRef<boolean>(false);
-  const [ttsProvider, setTtsProvider] = useState<string>("kokoro");
+  const [ttsProvider, setTtsProvider] = useState<string>(() => {
+    try {
+      return localStorage.getItem("ponte_tts_provider") === "my-voice" ? "my-voice" : "kokoro";
+    } catch {
+      return "kokoro";
+    }
+  });
   const userPickedVoiceRef = useRef<boolean>(false);
   const [voiceProfile, setVoiceProfile] = useState<VoiceProfileStatus | null>(null);
   const [liveRunning, setLiveRunning] = useState<boolean>(false);
@@ -278,7 +309,14 @@ export function PonteApp() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const screenshotInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Settings & Voice Cloning Drawer State
+  // Settings & First-Run Onboarding Wizard State
+  const [showWizard, setShowWizard] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("ponte_onboarding_completed_v1") !== "true";
+    } catch {
+      return true;
+    }
+  });
   const [showSettings, setShowSettings] = useState<boolean>(false);
   const [llmProvider, setLlmProvider] = useState<string>("ollama");
   const [llmModel, setLlmModel] = useState<string>("qwen2.5:7b");
@@ -290,12 +328,24 @@ export function PonteApp() {
 
   // Mic Dictation State
   const [recMic, setRecMic] = useState<boolean>(false);
+  const [autoMicSpeaking, setAutoMicSpeaking] = useState<boolean>(false);
   const micRecRef = useRef<MediaRecorder | null>(null);
   const micChunksRef = useRef<BlobPart[]>([]);
 
   const [busy, setBusy] = useState<boolean>(false);
+  const busyRef = useRef<boolean>(false);
+  const myLangRef = useRef<LangCode>(myLang);
+  const uiStartedLiveRef = useRef<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
+
+  useEffect(() => {
+    myLangRef.current = myLang;
+  }, [myLang]);
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -321,16 +371,17 @@ export function PonteApp() {
   }, [theme, isNativeMac]);
 
   useEffect(() => {
-    postNativeWindow({ action: "setLayout", mode: layoutMode });
+    postNativeWindow({ action: "setLayout", mode: showWizard ? "wizard" : layoutMode });
     postNativeWindow({ action: "setPinned", pinned });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Listen for macOS native menu shortcuts (Cmd+1 / Cmd+2 / Cmd+3 / Cmd+P)
+  // Listen for macOS native menu shortcuts (Cmd+0 / Cmd+1 / Cmd+2 / Cmd+3 / Cmd+P)
   useEffect(() => {
     const onNativeLayout = (e: Event) => {
       const mode = (e as CustomEvent<{ mode: LayoutMode }>).detail?.mode;
       if (mode) {
+        setShowWizard(false);
         setLayoutMode(mode);
         try {
           sessionStorage.setItem("ponte_layout_mode", mode);
@@ -346,13 +397,37 @@ export function PonteApp() {
         } catch {}
       }
     };
+    const onOpenWizard = () => {
+      setShowWizard(true);
+      postNativeWindow({ action: "setLayout", mode: "wizard" });
+    };
     window.addEventListener("ponte-native-layout", onNativeLayout);
     window.addEventListener("ponte-native-pin", onNativePin);
+    window.addEventListener("ponte-open-wizard", onOpenWizard);
     return () => {
       window.removeEventListener("ponte-native-layout", onNativeLayout);
       window.removeEventListener("ponte-native-pin", onNativePin);
+      window.removeEventListener("ponte-open-wizard", onOpenWizard);
     };
   }, []);
+
+  const openSetupWizard = useCallback(() => {
+    setShowWizard(true);
+    postNativeWindow({ action: "setLayout", mode: "wizard" });
+  }, []);
+
+  const finishSetupWizard = useCallback(
+    (markCompleted: boolean) => {
+      if (markCompleted) {
+        try {
+          localStorage.setItem("ponte_onboarding_completed_v1", "true");
+        } catch {}
+      }
+      setShowWizard(false);
+      postNativeWindow({ action: "setLayout", mode: layoutMode });
+    },
+    [layoutMode]
+  );
 
   const changeLayout = useCallback((mode: LayoutMode) => {
     setLayoutMode(mode);
@@ -374,9 +449,9 @@ export function PonteApp() {
     }
   };
 
-  // Push live runtime parameter changes immediately to backend if Live Call is running (M4)
+  // Push live runtime parameter changes immediately to backend if Live Call was started by this UI (M4)
   useEffect(() => {
-    if (!liveRunning) return;
+    if (!liveRunning || !uiStartedLiveRef.current) return;
     fetch("/api/ponte/live/update", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -386,6 +461,8 @@ export function PonteApp() {
         partner_lang: partnerLang,
         provider: ttsProvider,
         listen_device: listenDevice || undefined,
+        auto_mic: autoMic,
+        send_to_blackhole: sendToBlackhole,
         speak_incoming: speakIncoming,
         interview_mode: interviewMode,
         interview_focus: interviewFocus,
@@ -398,6 +475,8 @@ export function PonteApp() {
     partnerLang,
     ttsProvider,
     listenDevice,
+    autoMic,
+    sendToBlackhole,
     speakIncoming,
     interviewMode,
     interviewFocus,
@@ -450,19 +529,23 @@ export function PonteApp() {
           if (data.live.session_id && !sessionIdRef.current) {
             setSessionId(data.live.session_id);
           }
+          if (data.live.running && data.live.source_bundle_id) {
+            setSourceBundleId(data.live.source_bundle_id);
+          }
         }
-        setListenDevice((prev) => prev || data.suggested_listen_device || data.listen_devices?.[0]?.name || "");
-        setSourceBundleId((prev) => {
-          if (prev !== "system") return prev;
-          const meetApp = data.call_apps?.find(
-            (a) =>
-              a.is_call_app &&
-              (a.name.toLowerCase().includes("meet") ||
-                a.bundle_id.toLowerCase().includes("chrome") ||
-                a.bundle_id.toLowerCase().includes("browser"))
-          );
-          return meetApp ? meetApp.bundle_id : prev;
-        });
+        if (!userPickedListenRef.current) {
+          const bestListen = data.suggested_listen_device || data.listen_devices?.[0]?.name || "";
+          if (bestListen) setListenDevice(bestListen);
+        }
+        if (!userPickedSourceRef.current && !data.live?.running) {
+          const rec = data.recommended_source_bundle_id;
+          if (rec) {
+            setSourceBundleId(rec);
+          } else {
+            const activeCallApp = data.call_apps?.find((a) => a.is_call_app && a.is_playing);
+            setSourceBundleId(activeCallApp ? activeCallApp.bundle_id : "system");
+          }
+        }
       }
     } catch {
       // Ignore transient status error
@@ -477,14 +560,22 @@ export function PonteApp() {
         if (cfgRes.ok) {
           const cfg = await cfgRes.json();
           if (cfg.voice_profile) setVoiceProfile(cfg.voice_profile);
-          if (cfg.default_tts_provider && !userPickedVoiceRef.current) {
-            setTtsProvider(cfg.default_tts_provider);
+          // Keep real-time Kokoro as default in Ponte unless user explicitly chose my-voice in Ponte
+          if (!cfg.voice_profile?.exists && ttsProvider === "my-voice") {
+            setTtsProvider("kokoro");
           }
         }
         if (setRes.ok) {
           const s = await setRes.json();
           setLlmProvider(s.llm_provider || "ollama");
           setLlmModel(s.llm_model || "qwen2.5:7b");
+          const ready = Boolean(s.cloud_s2s_ready);
+          setCloudS2sReady(ready);
+          if (s.cloud_s2s_label) setS2sProviderLabel(s.cloud_s2s_label);
+          const sub300Providers = new Set(["soniox", "cartesia", "groq", "cerebras", "openai", "gemini", "deepl"]);
+          if (ready && s.cloud_s2s_provider && sub300Providers.has(String(s.cloud_s2s_provider))) {
+            setStreamMode("cloud_s2s");
+          }
         }
       } catch {}
     })();
@@ -579,12 +670,14 @@ export function PonteApp() {
     setBusy(true);
     try {
       if (liveRunning) {
+        uiStartedLiveRef.current = false;
         const res = await fetch("/api/ponte/live/stop", { method: "POST" });
         if (res.ok) {
           setLiveRunning(false);
           await loadStatus();
         }
       } else {
+        uiStartedLiveRef.current = true;
         const appObj = status?.call_apps?.find((a) => a.bundle_id === sourceBundleId);
         const label =
           sourceBundleId === "system"
@@ -601,6 +694,8 @@ export function PonteApp() {
             partner_lang: partnerLang,
             provider: ttsProvider,
             listen_device: listenDevice || undefined,
+            auto_mic: autoMic,
+            send_to_blackhole: sendToBlackhole,
             speak_incoming: speakIncoming,
             mute_original: muteOriginal,
             interview_mode: interviewMode,
@@ -740,35 +835,50 @@ export function PonteApp() {
     if (busy) return;
     setError(null);
     try {
-      let audioConstraint: boolean | MediaTrackConstraints = {
-        echoCancellation: true,
-        noiseSuppression: true,
-      };
-      if (navigator.mediaDevices.enumerateDevices) {
-        const devs = await navigator.mediaDevices.enumerateDevices();
-        const realMic = devs.find(
-          (d) =>
-            d.kind === "audioinput" &&
-            d.deviceId &&
-            d.deviceId !== "default" &&
-            !d.label.toLowerCase().includes("blackhole")
-        );
-        if (realMic) {
-          audioConstraint = {
-            deviceId: { exact: realMic.deviceId },
-            echoCancellation: true,
-            noiseSuppression: true,
-          };
-        }
-      }
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint });
+      const stream = await openRealHardwareMicStream(status?.suggested_mic_device);
       micChunksRef.current = [];
       const mr = new MediaRecorder(stream);
       micRecRef.current = mr;
+
+      // Auto-stop after 1.1s of silence following speech so user never gets stuck in recording mode
+      let vadTimer: number | null = null;
+      let audioCtx: AudioContext | null = null;
+      try {
+        audioCtx = new AudioContext();
+        const srcNode = audioCtx.createMediaStreamSource(stream);
+        const analyser = audioCtx.createAnalyser();
+        analyser.fftSize = 512;
+        srcNode.connect(analyser);
+        const pcmBuf = new Float32Array(analyser.fftSize);
+        let heardSpeech = false;
+        let quietTicks = 0;
+        let totalTicks = 0;
+        vadTimer = window.setInterval(() => {
+          totalTicks += 1;
+          analyser.getFloatTimeDomainData(pcmBuf);
+          let sumSq = 0;
+          for (let i = 0; i < pcmBuf.length; i++) sumSq += pcmBuf[i] * pcmBuf[i];
+          const rms = Math.sqrt(sumSq / pcmBuf.length);
+          if (rms >= 0.012) {
+            heardSpeech = true;
+            quietTicks = 0;
+          } else if (heardSpeech) {
+            quietTicks += 1;
+          }
+          if ((heardSpeech && quietTicks >= 11) || totalTicks >= 130) {
+            if (mr.state === "recording") mr.stop();
+          }
+        }, 100);
+      } catch {
+        // Fallback manual stop if AudioContext unavailable
+      }
+
       mr.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) micChunksRef.current.push(ev.data);
       };
       mr.onstop = async () => {
+        if (vadTimer !== null) window.clearInterval(vadTimer);
+        if (audioCtx) audioCtx.close().catch(() => {});
         stream.getTracks().forEach((t) => t.stop());
         setRecMic(false);
         if (micChunksRef.current.length === 0) return;
@@ -799,6 +909,169 @@ export function PonteApp() {
       setError("Разрешите доступ к микрофону для Ponte.");
     }
   };
+
+  const handleSpeakRef = useRef(handleSpeak);
+  useEffect(() => {
+    handleSpeakRef.current = handleSpeak;
+  });
+
+  useEffect(() => {
+    speakerBusyRef.current = Boolean(status?.speaker_warning && status?.live?.speaker_busy);
+  }, [status?.speaker_warning, status?.live?.speaker_busy]);
+
+  // Simultaneous Streaming Engine over WebSocket:
+  // - "wait3": Local M1 Pro Simultaneous Wait-3 (translates every 3–4 words into BlackHoleStreamer with zero .wav files!)
+  // - "cloud_s2s": Cloud Realtime Speech-to-Speech (~0.5s audio-to-audio via OpenAI Realtime / Gemini Live!)
+  useEffect(() => {
+    const canRunStream = streamMode === "wait3" ? liveRunning && autoMic && !recMic : cloudS2sReady && autoMic && !recMic;
+    if (!canRunStream) {
+      setAutoMicSpeaking(false);
+      setLiveStreamSource("");
+      setLiveStreamPartner("");
+      return;
+    }
+
+    let cancelled = false;
+    let stream: MediaStream | null = null;
+    let audioCtx: AudioContext | null = null;
+    let procNode: ScriptProcessorNode | null = null;
+    let ws: WebSocket | null = null;
+    let clearPreviewTimer: number | null = null;
+
+    (async () => {
+      try {
+        const s = await openRealHardwareMicStream(status?.suggested_mic_device);
+        if (cancelled) {
+          s.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        stream = s;
+
+        const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const qs = new URLSearchParams({
+          mode: streamMode,
+          my_lang: myLang,
+          partner_lang: partnerLang,
+          provider: ttsProvider,
+          send_to_blackhole: String(sendToBlackhole),
+        });
+        if (sessionIdRef.current) {
+          qs.set("session_id", sessionIdRef.current);
+        }
+        ws = new WebSocket(`${proto}//${window.location.host}/ws/ponte/stream?${qs.toString()}`);
+        ws.binaryType = "arraybuffer";
+
+        ws.onmessage = (ev) => {
+          if (cancelled) return;
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.session_id && !sessionIdRef.current) {
+              setSessionId(msg.session_id);
+            }
+            if (msg.type === "ready") {
+              if (msg.label && streamMode === "cloud_s2s") {
+                setS2sProviderLabel(msg.label);
+              }
+            } else if (msg.type === "partial") {
+              setAutoMicSpeaking(true);
+              setLiveStreamSource(msg.source_text || "");
+              if (msg.translated_so_far) setLiveStreamPartner(msg.translated_so_far);
+            } else if (msg.type === "chunk_spoken") {
+              setAutoMicSpeaking(true);
+              if (msg.source_text) setLiveStreamSource(msg.source_text);
+              if (msg.translated_so_far) setLiveStreamPartner(msg.translated_so_far);
+              if (typeof msg.first_audio_ms === "number") {
+                setLastFirstAudioMs(msg.first_audio_ms);
+              }
+            } else if (msg.type === "utterance_done") {
+              setAutoMicSpeaking(false);
+              if (Array.isArray(msg.turns)) {
+                setTurns(msg.turns);
+              }
+              setLiveStreamPartner(msg.spoken_text || "");
+              if (clearPreviewTimer !== null) window.clearTimeout(clearPreviewTimer);
+              clearPreviewTimer = window.setTimeout(() => {
+                setLiveStreamSource("");
+                setLiveStreamPartner("");
+              }, 1600);
+            } else if (msg.type === "error") {
+              setError(msg.detail || "Ошибка потокового перевода");
+              if (streamMode === "cloud_s2s") {
+                setShowS2sKeyBox(true);
+              }
+            }
+          } catch {}
+        };
+
+        audioCtx = new AudioContext({ sampleRate: 16000 });
+        const srcNode = audioCtx.createMediaStreamSource(s);
+        procNode = audioCtx.createScriptProcessor(2048, 1, 1);
+        const muteGain = audioCtx.createGain();
+        muteGain.gain.value = 0.0;
+
+        procNode.onaudioprocess = (audioEv) => {
+          if (cancelled || !ws || ws.readyState !== WebSocket.OPEN) return;
+          // Half-duplex loudspeaker shield: drop mic frames while loudspeakers play incoming translation!
+          if (speakerBusyRef.current) return;
+
+          const input = audioEv.inputBuffer.getChannelData(0);
+          const actualSr = audioCtx ? audioCtx.sampleRate : 16000;
+          let samples = input;
+          if (actualSr !== 16000 && actualSr > 16000) {
+            const ratio = actualSr / 16000;
+            const outLen = Math.floor(input.length / ratio);
+            const down = new Float32Array(outLen);
+            for (let i = 0; i < outLen; i++) {
+              down[i] = input[Math.floor(i * ratio)];
+            }
+            samples = down;
+          }
+          const pcm16 = new Int16Array(samples.length);
+          for (let i = 0; i < samples.length; i++) {
+            const clamped = Math.max(-1, Math.min(1, samples[i]));
+            pcm16[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
+          }
+          ws.send(pcm16.buffer);
+        };
+
+        srcNode.connect(procNode);
+        procNode.connect(muteGain);
+        muteGain.connect(audioCtx.destination);
+      } catch {
+        // User has not granted mic permission yet
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      setAutoMicSpeaking(false);
+      if (clearPreviewTimer !== null) window.clearTimeout(clearPreviewTimer);
+      if (procNode) {
+        try {
+          procNode.disconnect();
+        } catch {}
+      }
+      if (audioCtx) audioCtx.close().catch(() => {});
+      if (stream) stream.getTracks().forEach((t) => t.stop());
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+        try {
+          ws.close();
+        } catch {}
+      }
+    };
+  }, [
+    liveRunning,
+    autoMic,
+    recMic,
+    streamMode,
+    cloudS2sReady,
+    s2sConnectGen,
+    myLang,
+    partnerLang,
+    ttsProvider,
+    sendToBlackhole,
+    status?.suggested_mic_device,
+  ]);
 
   const handleCaptureScreenTask = async () => {
     if (copilotBusyRef.current) return;
@@ -908,7 +1181,8 @@ export function PonteApp() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      await parseJsonOrThrow(res, "Ошибка сохранения настроек");
+      const saved = await parseJsonOrThrow<any>(res, "Ошибка сохранения настроек");
+      setCloudS2sReady(Boolean(saved?.cloud_s2s_ready));
       setLlmApiKey("");
       setSettingsSaved(true);
       window.setTimeout(() => setSettingsSaved(false), 2000);
@@ -924,7 +1198,7 @@ export function PonteApp() {
       return;
     }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await openRealHardwareMicStream(status?.suggested_mic_device);
       sampleChunksRef.current = [];
       const mr = new MediaRecorder(stream);
       sampleRecRef.current = mr;
@@ -958,23 +1232,146 @@ export function PonteApp() {
     }
   };
 
+  const detectKeyProviderPreview = (raw: string): string | null => {
+    let txt = raw.trim();
+    if (!txt || txt.length < 4) return null;
+    txt = txt.replace(/^export\s+/i, "");
+    const eqIdx = txt.indexOf("=");
+    if (eqIdx > 1 && eqIdx < 36 && /^[A-Za-z0-9_]+$/.test(txt.slice(0, eqIdx).trim())) {
+      const envName = txt.slice(0, eqIdx).trim().toUpperCase();
+      txt = txt.slice(eqIdx + 1).trim().replace(/^['"`]|['"`]$/g, "");
+      if (envName.includes("SONIOX")) return "Soniox Real-Time (~0.25 с)";
+      if (envName.includes("CARTESIA")) return "Cartesia Sonic 3.6 TTS (~40 мс)";
+      if (envName.includes("GROQ")) return "Groq LPU";
+      if (envName.includes("DEEPSEEK")) return "DeepSeek";
+      if (envName.includes("GEMINI") || envName.includes("GOOGLE")) return "Google Gemini";
+      if (envName.includes("ANTHROPIC") || envName.includes("CLAUDE")) return "Anthropic Claude";
+      if (envName.includes("OPENROUTER")) return "OpenRouter";
+      if (envName.includes("MISTRAL")) return "Mistral AI";
+      if (envName.includes("DEEPL")) return "DeepL Neural";
+      if (envName.includes("XAI")) return "xAI Grok";
+      if (envName.includes("CEREBRAS")) return "Cerebras WSE";
+      if (envName.includes("OPENAI")) return "OpenAI";
+    }
+    txt = txt.replace(/^(?:authorization\s*:\s*)?(?:bearer|deepl-auth-key)\s+/i, "").trim();
+    if (/^https?:\/\//i.test(txt)) return "Custom / Совместимый API";
+    if (txt.startsWith("sk_car_")) return "Cartesia Sonic 3.6 TTS (~40 мс)";
+    if (txt.startsWith("AIza")) return "Google Gemini";
+    if (txt.startsWith("gsk_")) return "Groq LPU";
+    if (txt.startsWith("sk-ant-")) return "Anthropic Claude";
+    if (txt.startsWith("sk-or-")) return "OpenRouter";
+    if (txt.startsWith("csk-")) return "Cerebras WSE";
+    if (txt.startsWith("xai-")) return "xAI Grok";
+    if (txt.startsWith("fw_")) return "Fireworks AI";
+    if (txt.startsWith("pplx-")) return "Perplexity";
+    if (txt.startsWith("tgp_v1_")) return "Together AI";
+    if (txt.endsWith(":fx") || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(:fx)?$/i.test(txt)) {
+      return "DeepL Neural";
+    }
+    if (txt.startsWith("sk-proj-") || txt.startsWith("sk-svcacct-")) return "OpenAI";
+    if (txt.startsWith("sk-")) return "Авто-определение (OpenAI / DeepSeek / Qwen / Kimi)";
+    if (txt.length >= 12) return "Авто-поиск (Soniox / Cartesia / Mistral / Together / Groq…)";
+    return null;
+  };
+
+  const connectAnyCloudKey = async (rawOverride?: string) => {
+    const candidate = (rawOverride ?? s2sKeyInput).trim();
+    if (!candidate || candidate.length < 8 || s2sConnecting) return;
+    setS2sConnecting(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/ponte/s2s/configure", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          api_key: candidate,
+          provider: "auto",
+          my_lang: myLang,
+          partner_lang: partnerLang,
+        }),
+      });
+      const data = await parseJsonOrThrow<any>(res, "Ошибка авто-подключения API");
+      setCloudS2sReady(true);
+      setS2sProviderLabel(data.label || "Облачный Realtime");
+      setS2sConnectGen((g) => g + 1);
+      setS2sKeyInput("");
+      setShowS2sKeyBox(false);
+      setStreamMode("cloud_s2s");
+      setAutoMic(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setS2sConnecting(false);
+    }
+  };
+
+  const disconnectCloudKey = async () => {
+    setError(null);
+    try {
+      await fetch("/api/ponte/s2s/configure", { method: "DELETE" });
+      setCloudS2sReady(false);
+      setS2sProviderLabel("");
+      setS2sKeyInput("");
+      setShowS2sKeyBox(false);
+      setStreamMode("wait3");
+    } catch {}
+  };
+
   const incomingTurns = turns.filter((t) => t.role === "partner");
   const outgoingTurns = turns.filter((t) => t.role === "me");
   const latestIncoming = incomingTurns[incomingTurns.length - 1] || null;
-  const listenerOk = status?.listener_status === "OK";
+  const listenerOk =
+    status?.listener_status === "OK" ||
+    status?.listener_status === "BOTH" ||
+    Boolean((status as any)?.blackhole_input_running);
+  const activeSourceApp = status?.call_apps?.find((a) => a.bundle_id === sourceBundleId);
+  const activeSourceName =
+    sourceBundleId === "system"
+      ? "Системный звук"
+      : activeSourceApp?.name || status?.live?.source_label || "Звонок";
 
   const onHeaderMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest("button, select, input, textarea")) return;
+    if ((e.target as HTMLElement).closest("button, select, input, textarea, a")) return;
     postNativeWindow({ action: "startDrag" });
   };
 
   /* =========================================================================
-     DEDICATED ULTRA-COMPACT HERMES MINI-PLAYER (Fits cleanly in 780x148!)
+     FIRST-RUN ONBOARDING & LIVE CHANNEL SELF-TEST WIZARD (Auto on 1st Launch!)
+     ========================================================================= */
+  if (showWizard) {
+    return (
+      <OnboardingWizard
+        isNativeMac={isNativeMac}
+        myLang={myLang}
+        partnerLang={partnerLang}
+        sourceBundleId={sourceBundleId}
+        listenDevice={listenDevice}
+        ttsProvider={ttsProvider}
+        onSelectMyLang={handleSelectMyLang}
+        onSelectPartnerLang={handleSelectPartnerLang}
+        onSelectSourceBundle={(bid) => {
+          userPickedSourceRef.current = true;
+          setSourceBundleId(bid);
+          loadStatus(bid);
+        }}
+        onSelectListenDevice={(dev) => {
+          userPickedListenRef.current = true;
+          setListenDevice(dev);
+        }}
+        onHeaderMouseDown={onHeaderMouseDown}
+        postNativeWindow={postNativeWindow}
+        onFinish={finishSetupWizard}
+      />
+    );
+  }
+
+  /* =========================================================================
+     DEDICATED ULTRA-COMPACT HERMES MINI-PLAYER (Fits cleanly in 790x168!)
      ========================================================================= */
   if (layoutMode === "mini") {
     return (
-      <div className="w-full p-1.5">
+      <div className={isNativeMac ? "h-screen w-screen overflow-hidden" : "w-full p-1.5"}>
         <audio ref={audioRef} className="hidden" />
         <input
           ref={screenshotInputRef}
@@ -988,16 +1385,21 @@ export function PonteApp() {
           }}
         />
 
-        <div className="lg-window-shell mx-auto flex flex-col justify-between rounded-[18px] px-3 py-2">
-          {/* Row 1 (28px): Single-Line Draggable Micro Bar */}
+        <div
+          className={`lg-window-shell mx-auto flex flex-col justify-between ${
+            isNativeMac ? "h-full w-full px-3 pb-2 pt-0" : "rounded-[18px] px-3 py-2"
+          }`}
+        >
+          {/* Dedicated 30px Top Window Drag Strip (Traffic lights sit cleanly inside!) */}
           <div
             onMouseDown={onHeaderMouseDown}
-            className={`lg-WindowDrag flex items-center justify-between gap-2 ${
-              isNativeMac ? "pl-[66px]" : "pl-0.5"
+            title="Перетащите окно Ponte в удобное место экрана"
+            className={`lg-WindowDrag flex h-[30px] shrink-0 cursor-grab items-center justify-between border-b border-white/[0.08] active:cursor-grabbing ${
+              isNativeMac ? "pl-[80px]" : "pl-1"
             }`}
           >
             <div className="flex items-center gap-1.5 text-[11px]">
-              <span className="lg-btn-active flex h-5 w-5 items-center justify-center rounded-md font-mono text-[10px] font-bold">
+              <span className="lg-btn-active flex h-4.5 w-4.5 items-center justify-center rounded font-mono text-[9.5px] font-bold">
                 T
               </span>
               <span className="font-semibold lg-text-primary">Ponte</span>
@@ -1006,6 +1408,20 @@ export function PonteApp() {
               </span>
             </div>
 
+            <div className="flex items-center gap-2">
+              <div className="h-1 w-10 rounded-full bg-white/25" />
+            </div>
+
+            <div className="truncate text-[10px] lg-text-muted">
+              {liveRunning ? `● ${activeSourceName}` : activeSourceName}
+            </div>
+          </div>
+
+          {/* Row 2: Action Micro Bar */}
+          <div
+            onMouseDown={onHeaderMouseDown}
+            className="lg-WindowDrag mt-1.5 flex cursor-grab items-center justify-between gap-2 active:cursor-grabbing"
+          >
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -1016,19 +1432,18 @@ export function PonteApp() {
                 }`}
               >
                 {liveRunning ? <Square className="h-2.5 w-2.5 fill-current" /> : <Play className="h-2.5 w-2.5 fill-current" />}
-                <span>{liveRunning ? "Стоп" : "Старт"}</span>
+                <span>{liveRunning ? "Стоп" : "Старт звонка"}</span>
               </button>
 
               <button
                 type="button"
-                disabled={busy && !recMic}
-                onClick={toggleMicSpeak}
-                className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold disabled:opacity-45 ${
-                  recMic ? "lg-btn-live" : "lg-btn"
+                onClick={() => setAutoMic((v) => !v)}
+                className={`inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+                  autoMic ? "lg-btn-active" : "lg-btn lg-text-muted"
                 }`}
               >
                 <Mic className="h-3 w-3" />
-                <span>{recMic ? "Стоп" : "Сказать"}</span>
+                <span>{autoMic ? "Авто-микр." : "Микр. выкл"}</span>
               </button>
 
               <button
@@ -1065,8 +1480,8 @@ export function PonteApp() {
             </div>
           </div>
 
-          {/* Row 2 (~64px): Partner Subtitle + Eye-Level Camera Cue */}
-          <div className="mt-2 grid grid-cols-12 items-center gap-2">
+          {/* Row 3 (~64px): Partner Subtitle + Eye-Level Camera Cue */}
+          <div className="mt-1.5 grid grid-cols-12 items-center gap-2">
             <div className="lg-well col-span-5 truncate px-2.5 py-1.5">
               <div className="text-[9.5px] font-medium uppercase tracking-wider text-emerald-400">
                 Собеседник ({partnerLang}→{myLang})
@@ -1077,8 +1492,8 @@ export function PonteApp() {
                   : latestIncoming
                     ? latestIncoming.text
                     : liveRunning
-                      ? "Слушаю звонок…"
-                      : "Нажмите «Старт»"}
+                      ? "Слушаю звонок и ваш микрофон…"
+                      : "Нажмите «Старт звонка»"}
               </div>
             </div>
 
@@ -1113,7 +1528,7 @@ export function PonteApp() {
      SACRED T27 TRIPTYCH & EXPANDED CODE CO-PILOT (ЛЕВЫЙ · ЦЕНТР · ПРАВЫЙ)
      ========================================================================= */
   return (
-    <div className="w-full p-2 sm:p-2.5">
+    <div className={isNativeMac ? "h-screen w-screen overflow-hidden" : "w-full p-2 sm:p-2.5"}>
       <audio ref={audioRef} className="hidden" />
       <input
         ref={screenshotInputRef}
@@ -1127,25 +1542,61 @@ export function PonteApp() {
         }}
       />
 
-      <div className="lg-window-shell mx-auto flex max-w-[1260px] flex-col rounded-[22px] p-2.5 sm:p-3">
-        {/* Single-Row Centered Grid Header: Center controls stay locked under MacBook Camera */}
-        <header
+      <div
+        className={`lg-window-shell mx-auto flex flex-col ${
+          isNativeMac
+            ? "h-full w-full px-3.5 pb-3 pt-0"
+            : "max-w-[1260px] rounded-[22px] p-2.5 sm:p-3"
+        }`}
+      >
+        {/* Dedicated 30px Native Window Drag Bar: Traffic lights sit cleanly on left, whole strip drags window! */}
+        <div
           onMouseDown={onHeaderMouseDown}
-          className={`lg-WindowDrag grid grid-cols-1 items-center gap-2 md:grid-cols-[1fr_auto_1fr] ${
-            isNativeMac ? "pl-[68px]" : "pl-1"
+          title="Возьмитесь за верхнюю полосу, чтобы передвинуть окно Ponte по экрану"
+          className={`lg-WindowDrag grid h-[30px] shrink-0 cursor-grab grid-cols-[1fr_auto_1fr] items-center border-b border-white/[0.08] text-[11px] active:cursor-grabbing ${
+            isNativeMac ? "pl-[80px] pr-1" : "px-1"
           }`}
         >
-          {/* Left: T · Ponte + Compact 2-Step Languages */}
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1.5">
-              <span className="lg-btn-active flex h-6 w-6 items-center justify-center rounded-lg font-mono text-xs font-bold">
-                T
-              </span>
-              <span className="text-xs font-semibold tracking-tight lg-text-primary">Ponte</span>
-            </div>
+          <div className="flex items-center gap-2 truncate">
+            <span className="lg-btn-active flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded font-mono text-[10px] font-bold">
+              T
+            </span>
+            <span className="font-semibold tracking-tight lg-text-primary">Ponte</span>
+            <span className="truncate text-[10.5px] lg-text-muted">
+              · {activeSourceName}
+              {listenDevice ? ` · 🎧 ${listenDevice}` : ""}
+            </span>
+          </div>
 
-            <div className="lg-pill flex items-center gap-1 px-2.5 py-1 text-[11px]">
-              <span className="lg-text-muted">Я:</span>
+          {/* Center Visual Grab Pill Handle */}
+          <div className="flex items-center justify-center px-4">
+            <div className="h-1 w-12 rounded-full bg-white/25 transition-colors hover:bg-white/45" />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 truncate text-[10.5px] lg-text-muted">
+            {liveRunning ? (
+              <span className="font-medium text-emerald-400">
+                {autoMicSpeaking || status?.live?.mic_speaking
+                  ? `● Слышу вас (${myLang})…`
+                  : autoMic
+                    ? "● LIVE · Двусторонний канал активен"
+                    : "● LIVE · Приём звонка"}
+              </span>
+            ) : (
+              <span>Перетаскивание окна</span>
+            )}
+          </div>
+        </div>
+
+        {/* Row 2: Controls Header (Empty areas here ALSO drag the window!) */}
+        <header
+          onMouseDown={onHeaderMouseDown}
+          className="lg-WindowDrag mt-2 grid shrink-0 cursor-grab grid-cols-1 items-center gap-2 active:cursor-grabbing md:grid-cols-[1fr_auto_1fr]"
+        >
+          {/* Left: Clear Native & Reply Languages */}
+          <div className="flex items-center gap-2 pl-0.5">
+            <div className="lg-pill flex items-center gap-1.5 px-3 py-1 text-[11px]">
+              <span className="lg-text-muted">Родной:</span>
               <select
                 aria-label="Выберите родной язык"
                 value={myLang}
@@ -1158,9 +1609,9 @@ export function PonteApp() {
                   </option>
                 ))}
               </select>
-              <span className="lg-text-muted">→</span>
+              <span className="lg-text-muted">→ Ответ:</span>
               <select
-                aria-label="Выберите язык собеседника"
+                aria-label="Выберите язык ответа собеседнику"
                 value={partnerLang}
                 onChange={(e) => handleSelectPartnerLang(e.target.value as LangCode)}
                 className="cursor-pointer bg-transparent font-semibold text-sky-400 focus:outline-none"
@@ -1280,6 +1731,16 @@ export function PonteApp() {
 
             <button
               type="button"
+              onClick={openSetupWizard}
+              title="Мастер настройки и проверка всех звуковых каналов (⌘0)"
+              className="lg-btn inline-flex h-7 cursor-pointer items-center gap-1 px-2.5 text-[11px] font-medium text-emerald-300"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>Гид</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowSettings((v) => !v)}
               title="Аудио-каналы Google Meet, голос и LLM"
               className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-full ${
@@ -1324,6 +1785,7 @@ export function PonteApp() {
                 value={sourceBundleId}
                 disabled={liveRunning}
                 onChange={(e) => {
+                  userPickedSourceRef.current = true;
                   setSourceBundleId(e.target.value);
                   loadStatus(e.target.value);
                 }}
@@ -1341,7 +1803,10 @@ export function PonteApp() {
 
               <select
                 value={listenDevice}
-                onChange={(e) => setListenDevice(e.target.value)}
+                onChange={(e) => {
+                  userPickedListenRef.current = true;
+                  setListenDevice(e.target.value);
+                }}
                 className="lg-well w-full px-2.5 py-1.5 text-xs lg-text-primary focus:outline-none"
               >
                 {(status?.listen_devices || []).map((dev) => (
@@ -1378,7 +1843,7 @@ export function PonteApp() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setChunkSeconds((s) => (s <= 2.6 ? 3.6 : 2.4))}
+                  onClick={() => setChunkSeconds((s) => (s <= 1.9 ? 2.8 : 1.8))}
                   className="lg-btn cursor-pointer px-2.5 py-1 lg-text-secondary"
                 >
                   Окно: {chunkSeconds.toFixed(1)}с
@@ -1404,6 +1869,9 @@ export function PonteApp() {
                   onClick={() => {
                     userPickedVoiceRef.current = true;
                     setTtsProvider("kokoro");
+                    try {
+                      localStorage.setItem("ponte_tts_provider", "kokoro");
+                    } catch {}
                   }}
                   className={`flex-1 cursor-pointer rounded-xl px-2.5 py-1.5 text-xs font-medium ${
                     ttsProvider === "kokoro" ? "lg-btn-active" : "lg-btn lg-text-secondary"
@@ -1417,6 +1885,9 @@ export function PonteApp() {
                   onClick={() => {
                     userPickedVoiceRef.current = true;
                     setTtsProvider("my-voice");
+                    try {
+                      localStorage.setItem("ponte_tts_provider", "my-voice");
+                    } catch {}
                   }}
                   className={`flex-1 cursor-pointer rounded-xl px-2.5 py-1.5 text-xs font-medium disabled:opacity-40 ${
                     ttsProvider === "my-voice" ? "lg-btn-active" : "lg-btn lg-text-secondary"
@@ -1465,7 +1936,14 @@ export function PonteApp() {
               <div className="flex gap-1.5">
                 <select
                   value={llmProvider}
-                  onChange={(e) => setLlmProvider(e.target.value)}
+                  onChange={(e) => {
+                    const nextProv = e.target.value;
+                    setLlmProvider(nextProv);
+                    if (nextProv === "ollama" && !llmModel.includes(":")) setLlmModel("qwen2.5:7b");
+                    if (nextProv === "openai" && llmModel.includes(":")) setLlmModel("gpt-4o-mini");
+                    if (nextProv === "anthropic" && llmModel.includes(":")) setLlmModel("claude-haiku-4-5");
+                    if (nextProv === "gemini" && llmModel.includes(":")) setLlmModel("gemini-2.5-flash");
+                  }}
                   className="lg-well w-1/2 px-2 py-1.5 text-xs lg-text-primary focus:outline-none"
                 >
                   <option value="ollama" className="bg-[#0d121d] text-white">Ollama (Local)</option>
@@ -1501,7 +1979,7 @@ export function PonteApp() {
           </div>
         )}
 
-        <main className="mt-2.5 grid grid-cols-1 gap-3 md:grid-cols-12">
+        <main className="mt-2.5 grid min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-12">
           {/* 1. LEFT PANEL — СОБЕСЕДНИК */}
           <section className="lg-panel flex flex-col justify-between p-3.5 md:col-span-3">
             <div>
@@ -1572,21 +2050,42 @@ export function PonteApp() {
                     .slice()
                     .reverse()
                     .map((turn, idx) => (
-                      <div key={idx} className="lg-well p-2.5">
-                        <div className="text-[13px] font-medium leading-snug lg-text-primary">
-                          {turn.text}
+                      <div key={idx} className="lg-well space-y-1.5 p-2.5">
+                        <div className="flex items-start justify-between gap-1.5">
+                          <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-sky-300">
+                            {turn.lang || partnerLang}
+                          </span>
+                          <p className="flex-1 text-[11.5px] leading-snug lg-text-secondary">
+                            {turn.original}
+                          </p>
                         </div>
-                        <div className="mt-1 flex items-center justify-between gap-1 text-[10px] lg-text-muted">
-                          <span className="truncate">«{turn.original}»</span>
-                          {interviewMode && (
-                            <button
-                              type="button"
-                              onClick={() => handleSolveTextTask(turn.original)}
-                              className="shrink-0 cursor-pointer text-sky-400 hover:underline"
-                            >
-                              разобрать
-                            </button>
-                          )}
+                        <div className="border-t border-white/8 pt-1.5">
+                          <div className="text-[13px] font-semibold leading-snug text-emerald-300">
+                            {turn.text}
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between text-[10px] lg-text-muted">
+                          <span>🔊 В ваши уши ({myLang})</span>
+                          <div className="flex items-center gap-2">
+                            {turn.audio_url && (
+                              <button
+                                type="button"
+                                onClick={() => playPreviewIfLocal(turn.audio_url, false)}
+                                className="cursor-pointer text-emerald-400 hover:underline"
+                              >
+                                ▶ прослушать
+                              </button>
+                            )}
+                            {interviewMode && (
+                              <button
+                                type="button"
+                                onClick={() => handleSolveTextTask(turn.original)}
+                                className="shrink-0 cursor-pointer text-sky-400 hover:underline"
+                              >
+                                разобрать
+                              </button>
+                            )}
+                          </div>
                         </div>
                       </div>
                     ))
@@ -1654,9 +2153,43 @@ export function PonteApp() {
                 </div>
               </div>
 
+              {/* PARALLEL BILINGUAL INCOMING CARD: Full Original + Full Native Translation Side-by-Side */}
+              {latestIncoming && (
+                <div className="lg-well grid grid-cols-1 gap-2.5 border border-emerald-400/25 p-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+                      Собеседник сказал ({latestIncoming.lang || partnerLang})
+                    </div>
+                    <p className="text-[12.5px] leading-snug lg-text-primary">
+                      {latestIncoming.original}
+                    </p>
+                  </div>
+                  <div className="space-y-1 border-t border-white/10 pt-2 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-2.5">
+                    <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+                      <span>Перевод для вас ({myLang} 🔊)</span>
+                      {latestIncoming.audio_url && (
+                        <button
+                          type="button"
+                          onClick={() => playPreviewIfLocal(latestIncoming.audio_url, false)}
+                          className="cursor-pointer text-emerald-300 hover:underline"
+                        >
+                          ▶
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[13px] font-semibold leading-snug text-emerald-200">
+                      {latestIncoming.text}
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <div className="lg-well p-3">
                 {cameraCuePartner ? (
                   <div className="space-y-1.5">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-sky-400">
+                      Вариант вашего ответа ({partnerLang})
+                    </div>
                     <div className="flex items-start justify-between gap-2">
                       <p className="text-[14.5px] font-semibold leading-snug tracking-tight lg-text-primary">
                         {cameraCuePartner}
@@ -1837,12 +2370,157 @@ export function PonteApp() {
                   <Radio className="h-3.5 w-3.5" />
                   <span>Мой ответ</span>
                 </div>
-                <span className="font-mono text-[10px] lg-text-muted">
-                  {myLang} → {partnerLang}
-                </span>
+                <button
+                  type="button"
+                  onClick={() => setAutoMic((v) => !v)}
+                  title="Потоковый перевод вашей речи с микрофона сразу во время говорения"
+                  className={`cursor-pointer rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                    autoMic ? "lg-btn-active" : "lg-btn lg-text-muted"
+                  }`}
+                >
+                  {autoMic ? "🎙 Поток микр: ВКЛ" : "🎙 Поток микр: ПАУЗА"}
+                </button>
               </div>
 
-              <div className="mt-2.5 flex gap-1.5">
+              {/* Simultaneous Streaming Engine Selector: Variant 1 (Wait-3 M1 Pro) + Variant 2 (Cloud Realtime S2S) */}
+              <div className="mt-2 grid grid-cols-2 gap-1 rounded-xl bg-white/[0.04] p-1 text-[10.5px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStreamMode("wait3");
+                    setShowS2sKeyBox(false);
+                  }}
+                  title="Локальный потоковый конвейер Simultaneous Wait-3 на M1 Pro (перевод каждых 3–4 слов без .wav-файлов)"
+                  className={`cursor-pointer rounded-lg px-2 py-1 font-semibold transition ${
+                    streamMode === "wait3" ? "lg-btn-active text-sky-200" : "lg-text-muted hover:text-white"
+                  }`}
+                >
+                  ⚡ CT2 Турбо (Офлайн)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStreamMode("cloud_s2s");
+                    setAutoMic(true);
+                    if (!cloudS2sReady) {
+                      setShowS2sKeyBox(true);
+                    }
+                  }}
+                  title="Soniox Real-Time + Cartesia Sonic (~0.25 с) / Groq / Cerebras / OpenAI / Gemini"
+                  className={`cursor-pointer rounded-lg px-2 py-1 font-semibold transition ${
+                    streamMode === "cloud_s2s" ? "lg-btn-active text-emerald-200" : "lg-text-muted hover:text-white"
+                  }`}
+                >
+                  ⚡ Soniox / S2S
+                </button>
+              </div>
+
+              {streamMode === "wait3" && !liveRunning && (
+                <div className="lg-well mt-2 px-2.5 py-1.5 text-[10.5px] lg-text-secondary">
+                  ⚡ Движок <b>CTranslate2 int8 (~0.18 с, без Ollama)</b> готов офлайн. Нажмите <b>«▶ Старт звонка»</b> наверху для живого потока.
+                </div>
+              )}
+
+              {streamMode === "cloud_s2s" && (!cloudS2sReady || showS2sKeyBox) && (
+                <div className="lg-well mt-2 space-y-1.5 border border-emerald-400/30 p-2.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-1">
+                    <div className="font-semibold text-emerald-300">
+                      ⚡ Авто-подключение Soniox / Cartesia / любого API
+                    </div>
+                    {cloudS2sReady && (
+                      <button
+                        type="button"
+                        onClick={disconnectCloudKey}
+                        className="cursor-pointer text-[10px] text-rose-300/90 hover:underline"
+                      >
+                        отключить
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-[10.5px] leading-snug lg-text-secondary">
+                    Вставьте ключ <b>Soniox</b>, <b>Cartesia Sonic</b> (можно оба подряд — объединятся!), <b>Groq</b>, <b>Cerebras</b>, <b>OpenAI</b>, <b>Gemini</b>, <b>Claude</b>, <b>DeepSeek</b> или <b>DeepL</b>:
+                  </p>
+                  {detectKeyProviderPreview(s2sKeyInput) && (
+                    <div className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
+                      {s2sConnecting
+                        ? `⏳ Проверяю и подключаю: ${detectKeyProviderPreview(s2sKeyInput)}…`
+                        : `🔍 Определён формат: ${detectKeyProviderPreview(s2sKeyInput)}`}
+                    </div>
+                  )}
+                  <div className="flex gap-1">
+                    <input
+                      type="password"
+                      value={s2sKeyInput}
+                      onChange={(e) => setS2sKeyInput(e.target.value)}
+                      onPaste={(e) => {
+                        const pasted = e.clipboardData?.getData("text")?.trim() || "";
+                        if (pasted.length >= 10) {
+                          e.preventDefault();
+                          setS2sKeyInput(pasted);
+                          void connectAnyCloudKey(pasted);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && s2sKeyInput.trim().length >= 8) {
+                          e.preventDefault();
+                          void connectAnyCloudKey(s2sKeyInput);
+                        }
+                      }}
+                      placeholder="Вставьте любой API-ключ (⌘V)…"
+                      className="lg-well min-w-0 flex-1 px-2 py-1 text-xs lg-text-primary focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={s2sConnecting || s2sKeyInput.trim().length < 8}
+                      onClick={() => void connectAnyCloudKey()}
+                      className="lg-btn-primary shrink-0 cursor-pointer px-2.5 py-1 text-[11px] font-semibold disabled:opacity-45"
+                    >
+                      {s2sConnecting ? "Проверка…" : "Подключить"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {((streamMode === "wait3" && liveRunning && autoMic) ||
+                (streamMode === "cloud_s2s" && cloudS2sReady && autoMic)) && (
+                <div className="lg-well mt-2 space-y-1 px-2.5 py-1.5 text-[11px]">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className={autoMicSpeaking ? "font-semibold text-emerald-400" : "lg-text-secondary"}>
+                      {status?.speaker_warning && status?.live?.speaker_busy
+                        ? "🔇 Анти-эхо: жду окончания динамика…"
+                        : autoMicSpeaking
+                          ? `● Поток в Meet (${partnerLang})…`
+                          : streamMode === "cloud_s2s"
+                            ? `⚡ ${s2sProviderLabel || "Облачный S2S"} активен`
+                            : `⚡ CT2 Турбо (~0.18 с) — говорите на ${myLang}`}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {streamMode === "cloud_s2s" && (
+                        <button
+                          type="button"
+                          onClick={() => setShowS2sKeyBox((v) => !v)}
+                          className="cursor-pointer text-[9.5px] text-sky-300 hover:underline"
+                        >
+                          + API / ключ
+                        </button>
+                      )}
+                      {lastFirstAudioMs !== null && (
+                        <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9.5px] font-semibold text-emerald-300">
+                          {`${(lastFirstAudioMs / 1000).toFixed(2)}с`}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {(liveStreamSource || liveStreamPartner) && (
+                    <div className="space-y-0.5 border-t border-white/10 pt-1 text-[10.5px]">
+                      {liveStreamSource && <div className="lg-text-muted">{liveStreamSource}</div>}
+                      {liveStreamPartner && <div className="font-medium text-sky-300">{liveStreamPartner}</div>}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="mt-2 flex gap-1.5">
                 <button
                   type="button"
                   disabled={busy && !recMic}
@@ -1852,7 +2530,7 @@ export function PonteApp() {
                   }`}
                 >
                   <Mic className="h-3.5 w-3.5" />
-                  <span>{recMic ? "Говорю… Стоп" : "Сказать голосом"}</span>
+                  <span>{recMic ? "Говорю… (авто-стоп)" : "Сказать голосом"}</span>
                 </button>
 
                 <button
@@ -1930,17 +2608,34 @@ export function PonteApp() {
               </div>
             </div>
 
-            <div className="mt-2 flex items-center justify-between pt-1 text-[10px] lg-text-muted">
-              <span>
-                {!sendToBlackhole
-                  ? "○ Режим: Тест в плеере"
-                  : listenerOk
-                    ? "● Meet слушает BlackHole"
-                    : status?.blackhole_available
-                      ? "В Meet выберите BlackHole 2ch"
-                      : "Локальный плеер"}
-              </span>
-              <span>Ternara · T27</span>
+            <div className="mt-2 space-y-1.5 pt-1">
+              {sendToBlackhole && status?.blackhole_available && !listenerOk && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await fetch(`/api/ponte/route-call-mic?bundle_id=${encodeURIComponent(sourceBundleId)}`, {
+                      method: "POST",
+                    }).catch(() => {});
+                    await loadStatus();
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-amber-400/35 bg-amber-500/15 px-2.5 py-1.5 text-left text-[10.5px] font-medium text-amber-200 hover:bg-amber-500/25"
+                >
+                  <span>⚠ Meet не слушает BlackHole — подключить</span>
+                  <span className="font-semibold text-amber-100 underline">В 1 клик</span>
+                </button>
+              )}
+              <div className="flex items-center justify-between text-[10px] lg-text-muted">
+                <span className={sendToBlackhole && listenerOk ? "font-medium text-emerald-400" : ""}>
+                  {!sendToBlackhole
+                    ? "○ Режим: Тест в плеере"
+                    : listenerOk
+                      ? "● Перевод идёт в Meet (проверьте 🎙 в Meet)"
+                      : status?.blackhole_available
+                        ? "В Meet выберите BlackHole 2ch"
+                        : "Локальный плеер"}
+                </span>
+                <span>Ternara · T27</span>
+              </div>
             </div>
           </section>
         </main>

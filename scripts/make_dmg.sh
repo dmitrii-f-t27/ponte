@@ -21,7 +21,7 @@ cleanup() {
 trap cleanup EXIT
 
 ditto --norsrc --noextattr --noacl "$APP" "$STAGE/Ponte.app"
-for helper in AudioProbe ScreenOCR; do
+for helper in AudioProbe ScreenOCR BlackHoleStreamer; do
     if [ -f "$STAGE/Ponte.app/Contents/MacOS/$helper" ]; then
         codesign --force --options runtime --entitlements "$ROOT/macos/BRCaller.entitlements" --sign - "$STAGE/Ponte.app/Contents/MacOS/$helper"
     fi
@@ -44,12 +44,14 @@ Ponte v${VERSION} (T · Translator) — Синхронный переводчи�
 
 1. Перетащите «Ponte.app» в папку Applications («Программы») или на Рабочий стол. Не запускайте программу прямо с примонтированного образа.
 2. Первый запуск на новом Mac: если macOS покажет предупреждение, откройте «Системные настройки» → «Конфиденциальность и безопасность» → нажмите «Всё равно открыть» (или выполните в Терминале: xattr -dr com.apple.quarantine /Applications/Ponte.app).
-3. Ponte открывается как полупрозрачный плавающий HUD-триптих прямо под веб-камерой MacBook (чтобы ваш взгляд всегда смотрел в камеру):
+3. При первом запуске автоматически откроется Мастер настройки и проверки каналов звука (⌘0): вы выдадите разрешения на микрофон и звук браузеров, увидите наглядную схему настройки Google Meet / Zoom и проверите наушники, микрофон и BlackHole 2ch в 1 клик.
+4. Ponte работает как полупрозрачный плавающий HUD-триптих прямо под веб-камерой MacBook (чтобы ваш взгляд всегда смотрел в камеру):
+   • ⌘0 — Мастер настройки и проверка всех каналов звука
    • ⌘1 — Мини-плеер у камеры (режим Hermes)
    • ⌘2 — Триптих у камеры (Собеседник · Суфлёр/Ко-пилот · Ваш ответ)
    • ⌘3 — Полное окно (Лайв-кодинг и разбор тестовых заданий)
    • ⌘P — Закрепить поверх всех окон (Always-on-Top)
-4. Для передачи переведённой речи в Google Meet / Zoom выберите «BlackHole 2ch» микрофоном в настройках звонка (brew install --cask blackhole-2ch).
+5. Для передачи переведённой речи в Google Meet / Zoom выберите «BlackHole 2ch» микрофоном в настройках звонка (brew install --cask blackhole-2ch), а системный выход macOS оставьте на наушниках или динамиках.
 EOF
 
 hdiutil create -volname "Ponte ${VERSION}" -srcfolder "$STAGE" -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "$TMP_DMG"
